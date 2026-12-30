@@ -1,0 +1,496 @@
+// Tess.Gtk L2 插件根模块（多文件插件源码，直接维护）
+//
+// 本文件与同目录的 gtk.tess（纯逻辑层）、app.tess / window.tess / widget.tess /
+// draw.tess（封装层）、win.tess / posix.tess（平台后端）共同构成 L2 插件源码：
+// 作为 [lib] root 与独立 .tlb 插件库的构建入口；版本（package_version）与平台
+// （package_platform）字面量在本文件内直接维护。
+// 平台后端：源码默认 import "win.tess"；POSIX 构建时由 build.ps1 在系统临时目录
+// 用 posix.tess 覆盖 win.tess 并同步平台字面量后编译，源码不维护重复后端副本。
+// 约定：
+// - 导出函数通过 gtk:: / app:: / window:: / widget:: / draw:: 限定调用底层实现；
+// - 导出函数签名须满足 L2 插件的 FFI 安全类型集；
+// - `&String` 参数先复制为本地值再下传；
+// - 窗口、控件句柄均以 Int 表示，0 或失效句柄返回 `closed: ...` 错误。
+
+import "gtk.tess" as g;
+import "app.tess" as app;
+import "window.tess" as window;
+import "widget.tess" as widget;
+import "draw.tess" as draw;
+
+// ---- 导出：元数据 ----
+
+/// 组件包名称。
+pub fn package_name() -> String {
+    return "tess.gtk";
+}
+
+/// 组件包版本（本文件内直接维护）。
+pub fn package_version() -> String {
+    return "0.1.0";
+}
+
+/// 组件包目标平台（本文件内直接维护）。
+pub fn package_platform() -> String {
+    return "win-x64";
+}
+
+/// 当前宿主平台标签（`windows` / `linux`）。
+pub fn current_platform() -> String {
+    if (app::is_supported()) {
+        return "windows";
+    }
+    return "linux";
+}
+
+/// 当前平台是否支持 GTK 窗体能力。
+pub fn is_platform_supported() -> Bool {
+    return app::is_supported();
+}
+
+/// 默认窗口类型名（`toplevel`）。
+pub fn default_window_type() -> String {
+    return "toplevel";
+}
+
+/// 默认窗口宽度（像素）。
+pub fn default_width() -> Int {
+    return g::DEFAULT_WIDTH;
+}
+
+/// 默认窗口高度（像素）。
+pub fn default_height() -> Int {
+    return g::DEFAULT_HEIGHT;
+}
+
+// ---- 导出：错误判定 ----
+
+/// 消息是否带有指定类别前缀（`{kind}: `）。
+pub fn is_error_kind(message: &String, kind: &String) -> Bool {
+    return g::is_error_kind(message, kind);
+}
+
+/// 是否为参数非法错误。
+pub fn is_invalid_argument(message: &String) -> Bool {
+    return g::is_invalid_argument(message);
+}
+
+/// 是否为 GTK 调用失败错误。
+pub fn is_gtk_error(message: &String) -> Bool {
+    return g::is_gtk_error(message);
+}
+
+/// 是否为平台不支持错误。
+pub fn is_not_supported(message: &String) -> Bool {
+    return g::is_not_supported(message);
+}
+
+/// 是否为内存分配失败错误。
+pub fn is_out_of_memory(message: &String) -> Bool {
+    return g::is_out_of_memory(message);
+}
+
+/// 是否为句柄失效错误。
+pub fn is_closed(message: &String) -> Bool {
+    return g::is_closed(message);
+}
+
+// ---- 导出：工具 ----
+
+/// 通道值裁剪到 0..255。
+pub fn clamp_channel(value: Int) -> Int {
+    return g::clamp_channel(value);
+}
+
+/// 通道值（0..255）归一化为 0.0..1.0。
+pub fn channel_unit(value: Int) -> Float64 {
+    return g::channel_to_unit(value);
+}
+
+/// UTF-8 字符串的字节长度（不含 NUL）。
+pub fn utf8_length(text: &String) -> Int {
+    let local = text.to_string();
+    return g::utf8_length(&local);
+}
+
+/// 控件种类名转代码（`button` / `label` / `entry` / `checkbox` / `box` / `textview`）；
+/// 未知返回 0。
+pub fn control_kind_code(kind: &String) -> Int {
+    let local = kind.to_string();
+    return g::control_kind_code(&local);
+}
+
+/// 控件种类代码对应的 GTK 构造名；未知返回空串。
+pub fn control_ctor_name(code: Int) -> String {
+    return g::control_ctor_name(code);
+}
+
+// ---- 导出：初始化与事件循环 ----
+
+/// 初始化 GTK；无显示服务时返回 `gtk error: ...`，不会终止进程。
+pub fn init() -> Result<Unit, Error> {
+    return app::init();
+}
+
+/// 是否有待处理事件。
+pub fn events_pending() -> Bool {
+    return app::events_pending();
+}
+
+/// 单步事件迭代：`blocking` 为 true 时无事件则阻塞等待。
+/// 返回 true 表示事件循环仍在运行。
+pub fn iterate(blocking: Bool) -> Result<Bool, Error> {
+    return app::iterate(blocking);
+}
+
+/// 立即轮询一次事件（等价 `iterate(false)`）。
+pub fn poll() -> Result<Bool, Error> {
+    return app::poll();
+}
+
+/// 请求退出主循环。
+pub fn quit() -> Result<Unit, Error> {
+    return app::quit();
+}
+
+/// 阻塞主循环直到 `quit()` 被调用。
+pub fn run() -> Result<Unit, Error> {
+    return app::run();
+}
+
+// ---- 导出：窗口 ----
+
+/// 创建顶层窗口（`type` 取 `toplevel` / `popup`），返回窗口句柄（> 0）。
+pub fn create_window(window_type: &String) -> Result<Int, Error> {
+    let kind = window_type.to_string();
+    return window::create_window(kind);
+}
+
+/// 设置窗口标题。
+pub fn set_title(window: Int, title: &String) -> Result<Unit, Error> {
+    let caption = title.to_string();
+    return window::set_title(window, caption);
+}
+
+/// 读取窗口标题。
+pub fn get_title(window: Int) -> Result<String, Error> {
+    return window::get_title(window);
+}
+
+/// 设置窗口默认尺寸（宽高必须为正）。
+pub fn set_default_size(window: Int, width: Int, height: Int) -> Result<Unit, Error> {
+    return window::set_default_size(window, width, height);
+}
+
+/// 移动窗口到 (x, y)。
+pub fn move_window(window: Int, x: Int, y: Int) -> Result<Unit, Error> {
+    return window::move_window(window, x, y);
+}
+
+/// 读取窗口当前尺寸，返回 `"widthxheight"` 文本。
+pub fn window_size(window: Int) -> Result<String, Error> {
+    return window::window_size(window);
+}
+
+/// 展示窗口。
+pub fn present(window: Int) -> Result<Unit, Error> {
+    return window::present(window);
+}
+
+/// 请求关闭窗口。
+pub fn close_window(window: Int) -> Result<Unit, Error> {
+    return window::close(window);
+}
+
+/// 销毁窗口。
+pub fn destroy_window(window: Int) -> Result<Unit, Error> {
+    return window::destroy(window);
+}
+
+/// 显示窗口及其全部子控件。
+pub fn show_window(window: Int) -> Result<Unit, Error> {
+    return window::show_all(window);
+}
+
+/// 隐藏窗口。
+pub fn hide_window(window: Int) -> Result<Unit, Error> {
+    return window::hide(window);
+}
+
+/// 窗口当前是否可见。
+pub fn is_visible(window: Int) -> Bool {
+    return window::is_visible(window);
+}
+
+/// 窗口是否可交互。
+pub fn is_sensitive(window: Int) -> Bool {
+    return window::is_sensitive(window);
+}
+
+// ---- 导出：通用控件操作 ----
+
+/// 显示控件。
+pub fn widget_show(widget: Int) -> Result<Unit, Error> {
+    return window::widget_show(widget);
+}
+
+/// 显示控件及其全部子控件。
+pub fn widget_show_all(widget: Int) -> Result<Unit, Error> {
+    return window::widget_show_all(widget);
+}
+
+/// 隐藏控件。
+pub fn widget_hide(widget: Int) -> Result<Unit, Error> {
+    return window::widget_hide(widget);
+}
+
+/// 控件是否可见。
+pub fn widget_visible(widget: Int) -> Bool {
+    return window::widget_visible(widget);
+}
+
+/// 设置控件可见性。
+pub fn set_visible(widget: Int, visible: Bool) -> Result<Unit, Error> {
+    return window::set_visible(widget, visible);
+}
+
+/// 设置控件是否可交互。
+pub fn set_sensitive(widget: Int, sensitive: Bool) -> Result<Unit, Error> {
+    return window::set_sensitive(widget, sensitive);
+}
+
+/// 控件是否可交互。
+pub fn sensitive(widget: Int) -> Bool {
+    return window::sensitive(widget);
+}
+
+/// 设置控件工具提示文本。
+pub fn set_tooltip(widget: Int, text: &String) -> Result<Unit, Error> {
+    let tip = text.to_string();
+    return window::set_tooltip(widget, tip);
+}
+
+/// 控件父容器句柄；无父容器返回 0。
+pub fn parent(widget: Int) -> Int {
+    return window::parent(widget);
+}
+
+/// 设置控件请求尺寸（`width` / `height` 传 -1 表示不限制）。
+pub fn set_size_request(widget: Int, width: Int, height: Int) -> Result<Unit, Error> {
+    return window::set_size_request(widget, width, height);
+}
+
+/// 设置控件水平对齐（`fill` / `start` / `end` / `center`）。
+pub fn set_halign(widget: Int, align: &String) -> Result<Unit, Error> {
+    let value = align.to_string();
+    return window::set_halign(widget, value);
+}
+
+/// 设置控件垂直对齐（`fill` / `start` / `end` / `center`）。
+pub fn set_valign(widget: Int, align: &String) -> Result<Unit, Error> {
+    let value = align.to_string();
+    return window::set_valign(widget, value);
+}
+
+/// 控件当前分配宽度（像素）。
+pub fn allocated_width(widget: Int) -> Int {
+    return window::allocated_width(widget);
+}
+
+/// 控件当前分配高度（像素）。
+pub fn allocated_height(widget: Int) -> Int {
+    return window::allocated_height(widget);
+}
+
+/// 设置控件外边距（四边同值）。
+pub fn set_margin(widget: Int, margin: Int) -> Result<Unit, Error> {
+    return window::set_margin(widget, margin);
+}
+
+/// 控件不透明度（0.0..1.0）。
+pub fn opacity(widget: Int) -> Float64 {
+    return window::opacity(widget);
+}
+
+/// 设置控件不透明度（0.0..1.0）。
+pub fn set_opacity(widget: Int, value: Float64) -> Result<Unit, Error> {
+    return window::set_opacity(widget, value);
+}
+
+/// 设置容器内边距。
+pub fn set_border_width(container: Int, border: Int) -> Result<Unit, Error> {
+    return window::set_border_width(container, border);
+}
+
+/// 把子控件添加到容器。
+pub fn add_child(container: Int, child: Int) -> Result<Unit, Error> {
+    return window::add_child(container, child);
+}
+
+/// 从容器中移除子控件。
+pub fn remove_child(container: Int, child: Int) -> Result<Unit, Error> {
+    return window::remove_child(container, child);
+}
+
+// ---- 导出：控件 ----
+
+/// 按种类名创建控件，返回控件句柄（> 0）。
+pub fn create_control(kind: &String, text: &String) -> Result<Int, Error> {
+    let kind_name = kind.to_string();
+    let caption = text.to_string();
+    return widget::create_control(kind_name, caption);
+}
+
+/// 创建带文字按钮。
+pub fn create_button(label: &String) -> Result<Int, Error> {
+    let caption = label.to_string();
+    return widget::create_button(caption);
+}
+
+/// 设置按钮文字。
+pub fn set_button_label(button: Int, label: &String) -> Result<Unit, Error> {
+    let caption = label.to_string();
+    return widget::set_button_label(button, caption);
+}
+
+/// 读取按钮文字。
+pub fn button_label(button: Int) -> Result<String, Error> {
+    return widget::button_label(button);
+}
+
+/// 创建标签。
+pub fn create_label(text: &String) -> Result<Int, Error> {
+    let caption = text.to_string();
+    return widget::create_label(caption);
+}
+
+/// 设置标签文字。
+pub fn set_label_text(label: Int, text: &String) -> Result<Unit, Error> {
+    let caption = text.to_string();
+    return widget::set_label_text(label, caption);
+}
+
+/// 读取标签文字。
+pub fn label_text(label: Int) -> Result<String, Error> {
+    return widget::label_text(label);
+}
+
+/// 设置标签水平对齐（0.0 左 .. 1.0 右）。
+pub fn set_label_xalign(label: Int, align: Float64) -> Result<Unit, Error> {
+    return widget::set_label_xalign(label, align);
+}
+
+/// 创建单行输入框。
+pub fn create_entry() -> Result<Int, Error> {
+    return widget::create_entry();
+}
+
+/// 设置输入框文本。
+pub fn set_entry_text(entry: Int, text: &String) -> Result<Unit, Error> {
+    let body = text.to_string();
+    return widget::set_entry_text(entry, body);
+}
+
+/// 读取输入框文本。
+pub fn entry_text(entry: Int) -> Result<String, Error> {
+    return widget::entry_text(entry);
+}
+
+/// 设置输入框占位提示文字。
+pub fn set_entry_placeholder(entry: Int, text: &String) -> Result<Unit, Error> {
+    let hint = text.to_string();
+    return widget::set_entry_placeholder(entry, hint);
+}
+
+/// 设置输入框字符宽度。
+pub fn set_entry_width_chars(entry: Int, chars: Int) -> Result<Unit, Error> {
+    return widget::set_entry_width_chars(entry, chars);
+}
+
+/// 创建带文字复选框。
+pub fn create_checkbox(label: &String) -> Result<Int, Error> {
+    let caption = label.to_string();
+    return widget::create_checkbox(caption);
+}
+
+/// 复选框当前选中状态。
+pub fn checkbox_active(checkbox: Int) -> Bool {
+    return widget::checkbox_active(checkbox);
+}
+
+/// 设置复选框选中状态。
+pub fn set_checkbox_active(checkbox: Int, active: Bool) -> Result<Unit, Error> {
+    return widget::set_checkbox_active(checkbox, active);
+}
+
+/// 创建盒子容器（`direction` 取 `horizontal` / `vertical`）。
+pub fn create_box(direction: &String, spacing: Int) -> Result<Int, Error> {
+    let value = direction.to_string();
+    return widget::create_box(value, spacing);
+}
+
+/// 把子控件打包到盒子末尾。
+pub fn box_append(box: Int, child: Int, expand: Bool, fill: Bool, padding: Int) -> Result<Unit, Error> {
+    return widget::box_append(box, child, expand, fill, padding);
+}
+
+/// 把子控件打包到盒子前端。
+pub fn box_prepend(box: Int, child: Int, expand: Bool, fill: Bool, padding: Int) -> Result<Unit, Error> {
+    return widget::box_prepend(box, child, expand, fill, padding);
+}
+
+/// 设置盒子间距。
+pub fn set_box_spacing(box: Int, spacing: Int) -> Result<Unit, Error> {
+    return widget::set_box_spacing(box, spacing);
+}
+
+/// 创建多行文本框。
+pub fn create_text_view() -> Result<Int, Error> {
+    return widget::create_text_view();
+}
+
+/// 设置多行文本框内容。
+pub fn set_text_view_text(view: Int, text: &String) -> Result<Unit, Error> {
+    let body = text.to_string();
+    return widget::set_text_view_text(view, body);
+}
+
+/// 读取多行文本框内容。
+pub fn text_view_text(view: Int) -> Result<String, Error> {
+    return widget::text_view_text(view);
+}
+
+/// 创建滚动容器（`width` / `height` 传 0 表示自动）。
+pub fn create_scrolled_window(width: Int, height: Int) -> Result<Int, Error> {
+    return widget::create_scrolled_window(width, height);
+}
+
+/// 设置滚动容器的滚动策略。
+pub fn set_scroll_policy(scrolled: Int, horizontal: &String, vertical: &String) -> Result<Unit, Error> {
+    let h = horizontal.to_string();
+    let v = vertical.to_string();
+    return widget::set_scroll_policy(scrolled, h, v);
+}
+
+/// 创建绘图区。
+pub fn create_drawing_area() -> Result<Int, Error> {
+    return widget::create_drawing_area();
+}
+
+// ---- 导出：颜色与对话框 ----
+
+/// 设置控件文字颜色（各通道 0..255）。
+pub fn set_text_color(widget: Int, red: Int, green: Int, blue: Int, alpha: Int) -> Result<Unit, Error> {
+    return draw::set_text_color(widget, red, green, blue, alpha);
+}
+
+/// 设置控件背景颜色（各通道 0..255）。
+pub fn set_background_color(widget: Int, red: Int, green: Int, blue: Int, alpha: Int) -> Result<Unit, Error> {
+    return draw::set_background_color(widget, red, green, blue, alpha);
+}
+
+/// 弹出消息对话框，返回响应码。
+pub fn message_dialog(parent: Int, text: &String, msg_kind: Int, buttons: Int) -> Result<Int, Error> {
+    let body = text.to_string();
+    return draw::message_dialog(parent, body, msg_kind, buttons);
+}

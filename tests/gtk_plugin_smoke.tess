@@ -1,0 +1,475 @@
+// Tess.Gtk L2 插件导出层冒烟校验（仓库根目录运行：tessc run tests/gtk_plugin_smoke.tess）
+// 说明：`tessc test` 不加载宿主插件清单，故以可执行校验程序形式提供；覆盖根模块全部导出
+// （元数据、错误判定、工具、事件循环、窗口、控件、颜色与对话框的成功与错误路径）。
+// 说明：插件导出层在调用方一侧统一返回 Result<T, Error>；`&String` 借用只能来自局部变量，
+// 这里用小包装函数把值参数转成 &String 调用插件。
+// 降级说明：宿主未安装 GTK3 运行库时，`init()` 返回 `gtk error: ...`，真实 GTK 断言会被跳过，
+// 仅保留可静态验证的元数据/错误判定/参数校验断言（仍覆盖全部导出符号的可调用性）。
+
+import plugin::tess_gtk;
+
+// ---- 断言辅助 ----
+
+fn expect_int(r: Result<Int, Error>, ctx: String) -> Int {
+    match (r) {
+        case ok(v) => {
+            return v;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_text(r: Result<String, Error>, ctx: String) -> String {
+    match (r) {
+        case ok(v) => {
+            return v;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_bool(r: Result<Bool, Error>, ctx: String) -> Bool {
+    match (r) {
+        case ok(v) => {
+            return v;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_unit(r: Result<Unit, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            return;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn kind_matches(message: String, kind: String) -> Bool {
+    return expect_bool(tess_gtk::is_error_kind(&message, &kind), "is_error_kind");
+}
+
+fn expect_float(r: Result<Float64, Error>, ctx: String) -> Float64 {
+    match (r) {
+        case ok(v) => {
+            return v;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn is_invalid(message: String) -> Bool {
+    return expect_bool(tess_gtk::is_invalid_argument(&message), "is_invalid_argument");
+}
+
+fn is_gtk(message: String) -> Bool {
+    return expect_bool(tess_gtk::is_gtk_error(&message), "is_gtk_error");
+}
+
+fn is_unsupported(message: String) -> Bool {
+    return expect_bool(tess_gtk::is_not_supported(&message), "is_not_supported");
+}
+
+fn is_oom(message: String) -> Bool {
+    return expect_bool(tess_gtk::is_out_of_memory(&message), "is_out_of_memory");
+}
+
+fn is_closed(message: String) -> Bool {
+    return expect_bool(tess_gtk::is_closed(&message), "is_closed");
+}
+
+// ---- &String 包装（借用只能来自局部变量） ----
+
+fn create_window(kind: String) -> Result<Int, Error> {
+    return tess_gtk::create_window(&kind);
+}
+
+fn set_title(window: Int, title: String) -> Result<Unit, Error> {
+    return tess_gtk::set_title(window, &title);
+}
+
+fn set_tooltip(widget: Int, text: String) -> Result<Unit, Error> {
+    return tess_gtk::set_tooltip(widget, &text);
+}
+
+fn set_halign(widget: Int, align: String) -> Result<Unit, Error> {
+    return tess_gtk::set_halign(widget, &align);
+}
+
+fn set_valign(widget: Int, align: String) -> Result<Unit, Error> {
+    return tess_gtk::set_valign(widget, &align);
+}
+
+fn create_control(kind: String, text: String) -> Result<Int, Error> {
+    return tess_gtk::create_control(&kind, &text);
+}
+
+fn create_button(label: String) -> Result<Int, Error> {
+    return tess_gtk::create_button(&label);
+}
+
+fn set_button_label(button: Int, label: String) -> Result<Unit, Error> {
+    return tess_gtk::set_button_label(button, &label);
+}
+
+fn create_label(text: String) -> Result<Int, Error> {
+    return tess_gtk::create_label(&text);
+}
+
+fn set_label_text(label: Int, text: String) -> Result<Unit, Error> {
+    return tess_gtk::set_label_text(label, &text);
+}
+
+fn set_entry_text(entry: Int, text: String) -> Result<Unit, Error> {
+    return tess_gtk::set_entry_text(entry, &text);
+}
+
+fn set_entry_placeholder(entry: Int, text: String) -> Result<Unit, Error> {
+    return tess_gtk::set_entry_placeholder(entry, &text);
+}
+
+fn create_checkbox(label: String) -> Result<Int, Error> {
+    return tess_gtk::create_checkbox(&label);
+}
+
+fn create_box(direction: String, spacing: Int) -> Result<Int, Error> {
+    return tess_gtk::create_box(&direction, spacing);
+}
+
+fn set_text_view_text(view: Int, text: String) -> Result<Unit, Error> {
+    return tess_gtk::set_text_view_text(view, &text);
+}
+
+fn set_scroll_policy(scrolled: Int, horizontal: String, vertical: String) -> Result<Unit, Error> {
+    return tess_gtk::set_scroll_policy(scrolled, &horizontal, &vertical);
+}
+
+fn message_dialog(parent: Int, text: String, msg_kind: Int, buttons: Int) -> Result<Int, Error> {
+    return tess_gtk::message_dialog(parent, &text, msg_kind, buttons);
+}
+
+fn utf8_length_of(text: String) -> Int {
+    return expect_int(tess_gtk::utf8_length(&text), "utf8_length");
+}
+
+fn control_kind_of(kind: String) -> Int {
+    return expect_int(tess_gtk::control_kind_code(&kind), "control_kind_code");
+}
+
+// ---- 错误路径断言 ----
+
+fn expect_err_invalid_int(r: Result<Int, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected invalid argument", ctx));
+        }
+        case err(e) => {
+            assert(is_invalid(e.message), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_invalid_text(r: Result<String, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected invalid argument", ctx));
+        }
+        case err(e) => {
+            assert(is_invalid(e.message), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_invalid_unit(r: Result<Unit, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected invalid argument", ctx));
+        }
+        case err(e) => {
+            assert(is_invalid(e.message), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_closed_unit(r: Result<Unit, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected closed", ctx));
+        }
+        case err(e) => {
+            assert(is_closed(e.message), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_closed_text(r: Result<String, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected closed", ctx));
+        }
+        case err(e) => {
+            assert(is_closed(e.message), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_closed_int(r: Result<Int, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected closed", ctx));
+        }
+        case err(e) => {
+            assert(is_closed(e.message), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+/// 是否已成功初始化 GTK（无 GTK3 运行库或无显示服务时为 false）。
+fn gtk_ready() -> Bool {
+    match (tess_gtk::init()) {
+        case ok(_) => {
+            return true;
+        }
+        case err(e) => {
+            assert(is_gtk(e.message) || is_unsupported(e.message), format("init error kind: {}", e.message));
+            return false;
+        }
+    }
+}
+
+fn main() -> Unit {
+    // ---- 元数据与常量（全部导出：无 GTK 也能验证） ----
+    assert(expect_text(tess_gtk::package_name(), "package_name") == "tess.gtk", "package_name");
+    assert(expect_text(tess_gtk::package_version(), "package_version") == "0.1.0", "package_version");
+    assert(expect_text(tess_gtk::package_platform(), "package_platform") == "win-x64", "package_platform");
+    assert(expect_text(tess_gtk::current_platform(), "current_platform") == "windows", "current_platform");
+    assert(expect_bool(tess_gtk::is_platform_supported(), "is_platform_supported"), "is_platform_supported");
+    assert(expect_text(tess_gtk::default_window_type(), "default_window_type") == "toplevel", "default_window_type");
+    assert(expect_int(tess_gtk::default_width(), "default_width") == 480, "default_width");
+    assert(expect_int(tess_gtk::default_height(), "default_height") == 320, "default_height");
+
+    // ---- 错误判定 ----
+    let invalid_text = "invalid argument: width must be positive";
+    assert(is_invalid(invalid_text), "is_invalid_argument");
+    assert(!is_gtk(invalid_text), "not gtk error");
+    let gtk_text = "gtk error: gtk_window_new failed (code 7)";
+    assert(is_gtk(gtk_text), "is_gtk_error");
+    assert(kind_matches(gtk_text, "gtk error"), "is_error_kind gtk");
+    let unsupported_text = "not supported: init requires GTK3 runtime libraries";
+    assert(is_unsupported(unsupported_text), "is_not_supported");
+    let oom_text = "out of memory: native allocation failed";
+    assert(is_oom(oom_text), "is_out_of_memory");
+    let closed_text = "closed: window is not a valid GTK handle";
+    assert(is_closed(closed_text), "is_closed");
+
+    // ---- 工具 ----
+    assert(expect_int(tess_gtk::clamp_channel(300), "clamp_channel") == 255, "clamp_channel high");
+    assert(expect_int(tess_gtk::clamp_channel(-1), "clamp_channel") == 0, "clamp_channel low");
+    let unit = expect_float(tess_gtk::channel_unit(255), "channel_unit");
+    assert(unit == 1.0, "channel_unit 255");
+    assert(utf8_length_of("Tess") == 4, "utf8_length ascii");
+    assert(utf8_length_of("窗口") == 6, "utf8_length cjk");
+    assert(utf8_length_of("") == 0, "utf8_length empty");
+    assert(control_kind_of("button") == 1, "control_kind_code button");
+    assert(control_kind_of("label") == 2, "control_kind_code label");
+    assert(control_kind_of("entry") == 3, "control_kind_code entry");
+    assert(control_kind_of("checkbox") == 4, "control_kind_code checkbox");
+    assert(control_kind_of("box") == 5, "control_kind_code box");
+    assert(control_kind_of("textview") == 6, "control_kind_code textview");
+    assert(control_kind_of("slider") == 0, "control_kind_code unknown");
+    assert(expect_text(tess_gtk::control_ctor_name(1), "control_ctor_name") == "gtk_button_new_with_label", "ctor button");
+    assert(expect_text(tess_gtk::control_ctor_name(0), "control_ctor_name") == "", "ctor unknown");
+
+    // ---- 参数校验（无 GTK 也应通过） ----
+    expect_err_invalid_int(create_window(""), "create_window empty type");
+    expect_err_invalid_int(create_control("slider", "x"), "create_control unknown kind");
+    expect_err_invalid_int(create_box("diagonal", 0), "create_box bad direction");
+    expect_err_invalid_unit(set_title(0, "t"), "set_title zero handle");
+    expect_err_closed_text(tess_gtk::get_title(0), "get_title zero handle");
+    expect_err_closed_text(tess_gtk::window_size(0), "window_size zero handle");
+    expect_err_closed_unit(tess_gtk::set_default_size(0, 10, 10), "set_default_size zero handle");
+    expect_err_closed_unit(tess_gtk::set_default_size(1, 0, 10), "set_default_size zero width");
+    expect_err_closed_unit(set_label_text(0, "x"), "set_label_text zero handle");
+    expect_err_closed_text(tess_gtk::label_text(0), "label_text zero handle");
+    expect_err_closed_unit(set_entry_text(0, "x"), "set_entry_text zero handle");
+    expect_err_closed_text(tess_gtk::entry_text(0), "entry_text zero handle");
+    expect_err_closed_unit(set_button_label(0, "x"), "set_button_label zero handle");
+    expect_err_closed_text(tess_gtk::button_label(0), "button_label zero handle");
+    expect_err_closed_unit(tess_gtk::set_margin(1, -1), "set_margin negative");
+    expect_err_closed_unit(tess_gtk::set_opacity(1, 2.0), "set_opacity above range");
+    let bad_align = "middle";
+    expect_err_closed_unit(set_halign(1, bad_align), "set_halign bad align");
+    expect_err_closed_unit(set_valign(1, bad_align), "set_valign bad align");
+    expect_err_closed_int(tess_gtk::create_scrolled_window(-1, 0), "create_scrolled_window negative");
+    assert(!expect_bool(tess_gtk::checkbox_active(0), "checkbox_active zero handle"), "checkbox_active zero handle");
+    assert(!expect_bool(tess_gtk::is_visible(0), "is_visible zero handle"), "is_visible zero handle");
+    assert(!expect_bool(tess_gtk::sensitive(0), "sensitive zero handle"), "sensitive zero handle");
+    assert(expect_int(tess_gtk::parent(0), "parent zero handle") == 0, "parent zero handle");
+    assert(expect_int(tess_gtk::allocated_width(0), "allocated_width zero handle") == 0, "allocated_width zero handle");
+    assert(expect_int(tess_gtk::allocated_height(0), "allocated_height zero handle") == 0, "allocated_height zero handle");
+    let zero_opacity = expect_float(tess_gtk::opacity(0), "opacity zero handle");
+    assert(zero_opacity == 0.0, "opacity zero handle");
+
+    // ---- 事件循环可调用性（无 GTK 时应报 not supported / gtk error） ----
+    assert(!expect_bool(tess_gtk::events_pending(), "events_pending"), "events_pending without GTK is false");
+    let iter = tess_gtk::iterate(false);
+    match (iter) {
+        case ok(_) => {
+            assert(true, "iterate ok");
+        }
+        case err(e) => {
+            assert(is_gtk(e.message) || is_unsupported(e.message), "iterate error kind");
+        }
+    }
+    let polled = tess_gtk::poll();
+    match (polled) {
+        case ok(_) => {
+            assert(true, "poll ok");
+        }
+        case err(e) => {
+            assert(is_gtk(e.message) || is_unsupported(e.message), "poll error kind");
+        }
+    }
+    let quit_result = tess_gtk::quit();
+    match (quit_result) {
+        case ok(_) => {
+            assert(true, "quit ok");
+        }
+        case err(e) => {
+            assert(is_gtk(e.message) || is_unsupported(e.message), "quit error kind");
+        }
+    }
+
+    // ---- 真实 GTK 路径（宿主需有 GTK3 运行库与显示服务） ----
+    if (!gtk_ready()) {
+        print("gtk plugin smoke: ok");
+        return;
+    }
+
+    let win = expect_int(create_window("toplevel"), "create_window");
+    expect_unit(set_title(win, "Tess.Gtk 窗口冒烟"), "set_title");
+    assert(expect_text(tess_gtk::get_title(win), "get_title") == "Tess.Gtk 窗口冒烟", "title round trip");
+    expect_unit(tess_gtk::set_default_size(win, 640, 480), "set_default_size");
+    expect_unit(tess_gtk::move_window(win, 40, 60), "move_window");
+    expect_unit(tess_gtk::present(win), "present");
+    expect_unit(tess_gtk::show_window(win), "show_window");
+    assert(expect_bool(tess_gtk::is_visible(win), "window is_visible"), "window visible");
+    assert(expect_bool(tess_gtk::is_sensitive(win), "window is_sensitive"), "window sensitive");
+
+    let box = expect_int(create_box("vertical", 8), "create_box");
+    expect_unit(tess_gtk::add_child(win, box), "add_child");
+
+    let button = expect_int(create_button("确定"), "create_button");
+    expect_unit(tess_gtk::box_append(box, button, false, false, 4), "box_append button");
+    assert(expect_text(tess_gtk::button_label(button), "button_label") == "确定", "button label");
+    expect_unit(set_button_label(button, "关闭"), "set_button_label");
+    assert(expect_text(tess_gtk::button_label(button), "button_label 2") == "关闭", "button label 2");
+    expect_unit(tess_gtk::widget_hide(button), "widget_hide");
+    expect_unit(tess_gtk::widget_show(button), "widget_show");
+    expect_unit(tess_gtk::widget_show_all(win), "widget_show_all");
+    assert(expect_bool(tess_gtk::widget_visible(button), "widget_visible"), "button visible");
+    expect_unit(tess_gtk::set_visible(button, false), "set_visible false");
+    assert(!expect_bool(tess_gtk::widget_visible(button), "widget_visible 2"), "button hidden");
+    expect_unit(tess_gtk::set_visible(button, true), "set_visible true");
+    expect_unit(tess_gtk::set_sensitive(button, false), "set_sensitive false");
+    assert(!expect_bool(tess_gtk::sensitive(button), "sensitive"), "button insensitive");
+    expect_unit(tess_gtk::set_sensitive(button, true), "set_sensitive true");
+    expect_unit(set_tooltip(button, "提示"), "set_tooltip");
+    assert(expect_int(tess_gtk::parent(button), "parent") == box, "button parent is box");
+    expect_unit(tess_gtk::set_size_request(button, 80, 30), "set_size_request");
+    let center_align = "center";
+    expect_unit(set_halign(button, center_align), "set_halign");
+    expect_unit(set_valign(button, center_align), "set_valign");
+    expect_unit(tess_gtk::set_margin(button, 6), "set_margin");
+    expect_unit(tess_gtk::set_opacity(button, 0.5), "set_opacity");
+    let opacity = expect_float(tess_gtk::opacity(button), "opacity");
+    assert(opacity > 0.4 && opacity < 0.6, "opacity round trip");
+    assert(expect_int(tess_gtk::allocated_width(button), "allocated_width") >= 0, "allocated_width callable");
+    assert(expect_int(tess_gtk::allocated_height(button), "allocated_height") >= 0, "allocated_height callable");
+
+    let label = expect_int(create_label("标签"), "create_label");
+    expect_unit(tess_gtk::box_append(box, label, false, false, 4), "box_append label");
+    assert(expect_text(tess_gtk::label_text(label), "label_text") == "标签", "label text");
+    expect_unit(set_label_text(label, "新标签"), "set_label_text");
+    assert(expect_text(tess_gtk::label_text(label), "label_text 2") == "新标签", "label text 2");
+    expect_unit(tess_gtk::set_label_xalign(label, 0.5), "set_label_xalign");
+
+    let entry = expect_int(tess_gtk::create_entry(), "create_entry");
+    expect_unit(tess_gtk::box_append(box, entry, true, true, 4), "box_append entry");
+    expect_unit(set_entry_text(entry, "输入 文本"), "set_entry_text");
+    assert(expect_text(tess_gtk::entry_text(entry), "entry_text") == "输入 文本", "entry text");
+    expect_unit(set_entry_placeholder(entry, "请输入"), "set_entry_placeholder");
+    expect_unit(tess_gtk::set_entry_width_chars(entry, 20), "set_entry_width_chars");
+
+    let checkbox = expect_int(create_checkbox("启用"), "create_checkbox");
+    expect_unit(tess_gtk::box_append(box, checkbox, false, false, 4), "box_append checkbox");
+    assert(!expect_bool(tess_gtk::checkbox_active(checkbox), "checkbox_active") , "checkbox initially false");
+    expect_unit(tess_gtk::set_checkbox_active(checkbox, true), "set_checkbox_active");
+    assert(expect_bool(tess_gtk::checkbox_active(checkbox), "checkbox_active 2"), "checkbox active");
+
+    let view = expect_int(tess_gtk::create_text_view(), "create_text_view");
+    expect_unit(tess_gtk::box_append(box, view, true, true, 4), "box_append text_view");
+    expect_unit(set_text_view_text(view, "第一行\n第二行"), "set_text_view_text");
+    assert(expect_text(tess_gtk::text_view_text(view), "text_view_text") == "第一行\n第二行", "text view text");
+
+    let scrolled = expect_int(tess_gtk::create_scrolled_window(100, 80), "create_scrolled_window");
+    expect_unit(set_scroll_policy(scrolled, "automatic", "automatic"), "set_scroll_policy");
+    expect_unit(tess_gtk::box_append(box, scrolled, true, true, 4), "box_append scrolled");
+
+    let area = expect_int(tess_gtk::create_drawing_area(), "create_drawing_area");
+    expect_unit(tess_gtk::box_append(box, area, true, true, 4), "box_append area");
+
+    expect_unit(tess_gtk::set_border_width(box, 6), "set_border_width");
+    expect_unit(tess_gtk::set_box_spacing(box, 10), "set_box_spacing");
+    expect_unit(tess_gtk::box_prepend(box, label, false, false, 4), "box_prepend");
+    expect_unit(tess_gtk::remove_child(box, label), "remove_child");
+
+    // 颜色与对话框（对话框的模态调用会阻塞，故仅验证颜色设置）。
+    expect_unit(tess_gtk::set_text_color(button, 255, 0, 0, 255), "set_text_color");
+    expect_unit(tess_gtk::set_background_color(button, 0, 0, 255, 255), "set_background_color");
+    let msg_text = "Tess.Gtk";
+    let dialog = message_dialog(0, msg_text, 1, 1);
+    match (dialog) {
+        case ok(_) => {
+            assert(true, "message_dialog callable");
+        }
+        case err(e) => {
+            assert(is_gtk(e.message) || is_unsupported(e.message), "message_dialog error kind");
+        }
+    }
+
+    // 事件循环单步轮询。
+    let step = tess_gtk::iterate(false);
+    match (step) {
+        case ok(_) => {
+            assert(true, "iterate ok");
+        }
+        case err(e) => {
+            panic(format("iterate: {}", e.message));
+        }
+    }
+    let pending = expect_bool(tess_gtk::events_pending(), "events_pending");
+    if (pending) {
+        assert(true, "events pending");
+    } else {
+        assert(true, "no events pending");
+    }
+
+    expect_unit(tess_gtk::close_window(win), "close_window");
+    expect_unit(tess_gtk::hide_window(win), "hide_window");
+    expect_unit(tess_gtk::destroy_window(win), "destroy_window");
+
+    print("gtk plugin smoke: ok");
+    return;
+}

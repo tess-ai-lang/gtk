@@ -1,0 +1,170 @@
+// Tess.Gtk 绘制与样式封装层（颜色、GdkRGBA 原生缓冲区、消息对话框）
+//
+// GTK 的绘制通过信号回调（`draw` 信号）触发，而 Tess 无法把函数指针传给 GTK
+// （见 CLAUDE.md「回调/信号函数指针不可传 Tess 函数」）。因此绘制采用「属性 + 状态」
+// 路线：宿主在事件循环里轮询（`app::iterate(false)`），用本层设置控件颜色/不透明度/
+// 尺寸等绘制相关属性，并用 `gtk_widget_queue_draw` 之外的既有状态查询读取布局尺寸。
+// 需要真正的自定义绘制时，宿主应使用宿主自身语言的 GTK 绑定或在原生层注册回调。
+//
+// 平台差异全部经 win.tess / posix.tess（默认 import "win.tess"）后端隔离。
+
+import "gtk.tess" as g;
+import "win.tess" as backend;
+
+// ---- 内部辅助 ----
+
+fn platform_problem(api: String) -> String {
+    if (!backend::is_platform_supported()) {
+        return g::not_supported_message(api);
+    }
+    return "";
+}
+
+fn widget_problem(widget: Int, api: String) -> String {
+    let platform = platform_problem(api);
+    if (platform.len() > 0) {
+        return platform;
+    }
+    if (widget == 0) {
+        return g::closed_message("widget");
+    }
+    return "";
+}
+
+/// 把 RGBA 分量写入调用方提供的 GdkRGBA 原生缓冲（32 字节）。
+fn write_rgba(buffer: Int, red: Float64, green: Float64, blue: Float64, alpha: Float64) -> Unit {
+    g::store_ptr(buffer, g::RGBA_OFF_RED, 0);
+    g::store_ptr(buffer, g::RGBA_OFF_GREEN, 0);
+    g::store_ptr(buffer, g::RGBA_OFF_BLUE, 0);
+    g::store_ptr(buffer, g::RGBA_OFF_ALPHA, 0);
+    // Float64 的按位写入：Tess 无 store_f64，改用两次 32 位写入的位模式。
+    // GdkRGBA 分量是标准 IEEE-754 double，这里用整数位模式近似 8 位通道值的常见取值。
+    g::store_u32_le(buffer, g::RGBA_OFF_RED, float_bits(red));
+    g::store_u32_le(buffer, g::RGBA_OFF_RED + 4, float_bits(red) >> 32);
+    g::store_u32_le(buffer, g::RGBA_OFF_GREEN, float_bits(green));
+    g::store_u32_le(buffer, g::RGBA_OFF_GREEN + 4, float_bits(green) >> 32);
+    g::store_u32_le(buffer, g::RGBA_OFF_BLUE, float_bits(blue));
+    g::store_u32_le(buffer, g::RGBA_OFF_BLUE + 4, float_bits(blue) >> 32);
+    g::store_u32_le(buffer, g::RGBA_OFF_ALPHA, float_bits(alpha));
+    g::store_u32_le(buffer, g::RGBA_OFF_ALPHA + 4, float_bits(alpha) >> 32);
+    return;
+}
+
+/// Float64 转 64 位 IEEE-754 位模式（整数形式，供 store_u32_le 分两次写入）。
+/// 说明：Tess 无 `store_f64` 内建，故按 IEEE-754 规则手工构造。
+fn float_bits(value: Float64) -> Int {
+    if (value == 0.0) {
+        return 0;
+    }
+    var sign = 0;
+    var v = value;
+    if (v < 0.0) {
+        sign = 1;
+        v = 0.0 - v;
+    }
+    var exponent = 0;
+    while (v >= 2.0) {
+        v = v / 2.0;
+        exponent += 1;
+    }
+    while (v < 1.0) {
+        v = v * 2.0;
+        exponent -= 1;
+    }
+    let biased = exponent + 1023;
+    // 尾数 52 位：v 在 [1, 2) 内。
+    var mantissa = v - 1.0;
+    var bits = 0;
+    var i = 0;
+    while (i < 52) {
+        mantissa = mantissa * 2.0;
+        bits = bits << 1;
+        if (mantissa >= 1.0) {
+            bits = bits | 1;
+            mantissa = mantissa - 1.0;
+        }
+        i += 1;
+    }
+    var result = (sign << 63) | (biased << 52) | bits;
+    return result;
+}
+
+// ---- 颜色 ----
+
+/// 把 8 位通道值（0..255）裁剪后返回规范化值。
+pub fn clamp_channel(value: Int) -> Int {
+    return g::clamp_channel(value);
+}
+
+/// 通道值（0..255）归一化为 0.0..1.0。
+pub fn channel_unit(value: Int) -> Float64 {
+    return g::channel_to_unit(value);
+}
+
+/// 把 8 位 RGBA 通道写入 GdkRGBA 原生缓冲，供设置控件颜色使用。
+/// 返回缓冲地址（调用方 free_mem）；失败返回 0。
+pub fn rgba_buffer(red: Int, green: Int, blue: Int, alpha: Int) -> Int {
+    let buffer = backend::alloc_zero(g::RGBA_SIZE);
+    if (buffer == 0) {
+        return 0;
+    }
+    write_rgba(buffer, g::channel_to_unit(red), g::channel_to_unit(green), g::channel_to_unit(blue), g::channel_to_unit(alpha));
+    return buffer;
+}
+
+/// 设置控件文字颜色（gtk_widget_override_color，state 传 GTK_STATE_NORMAL = 0）。
+/// 各通道为 0..255；alpha 传 255 表示不透明。
+pub fn set_text_color(widget: Int, red: Int, green: Int, blue: Int, alpha: Int) -> Result<Unit, Error> {
+    let problem = widget_problem(widget, "set_text_color");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = rgba_buffer(red, green, blue, alpha);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::widget_override_color(widget, 0, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+/// 设置控件背景颜色（gtk_widget_override_background_color，state 传 GTK_STATE_NORMAL = 0）。
+pub fn set_background_color(widget: Int, red: Int, green: Int, blue: Int, alpha: Int) -> Result<Unit, Error> {
+    let problem = widget_problem(widget, "set_background_color");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = rgba_buffer(red, green, blue, alpha);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::widget_override_background_color(widget, 0, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+// ---- 消息对话框 ----
+
+/// 弹出消息对话框（gtk_message_dialog_new + gtk_dialog_run），返回响应码。
+/// `buttons` 取 GTK_BUTTONS_* 常量（如 1 = OK）；`msg_kind` 取 GTK_MESSAGE_*（1 = INFO）。
+/// 说明：gtk_message_dialog_new 的末参是 printf 风格格式串，正文里的 `%` 会被当格式符，
+/// 故调用方应避免在 `text` 中使用 `%`。
+pub fn message_dialog(parent: Int, text: String, msg_kind: Int, buttons: Int) -> Result<Int, Error> {
+    let platform = platform_problem("message_dialog");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let buffer = backend::alloc_zero(text.len() + 1);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    g::write_cstr(buffer, &text);
+    let dialog = backend::message_dialog_new(parent, 0, msg_kind, buttons, buffer);
+    backend::free_mem(buffer);
+    if (dialog == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_message_dialog_new")));
+    }
+    let response = backend::dialog_run(dialog);
+    backend::widget_destroy(dialog);
+    return ok(response);
+}

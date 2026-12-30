@@ -18,14 +18,19 @@ Guidance for AI assistants and developers working in this repository.
 
 ## Current state
 
-- **项目初始阶段**：仓库仅包含 `README.md`、`LICENSE`、`.gitignore`、`doc/` 文档与 `.agents/` 协作技能，**尚无源码、清单、构建脚本、测试与示例**。
-- 待落地（见 EAZY.RAG 项目 25 的执行计划）：`VERSION`、`tess.toml`、`build.ps1`、`src/gtk/`（根导出层 / 封装层 / 纯逻辑层 / `win.tess` 与 `posix.tess` 后端）、`tests/`、`examples/`、完整 `README.md`。
-- 建议分层（参考 `Tess.Win32`）：
-  - `src/gtk/tess.gtk.tess` — 插件根模块与扁平导出层（仅 FFI 安全类型）；
-  - 封装层（按职责拆分，如 `app.tess` / `window.tess` / `widget.tess` / `draw.tess`）— 句柄校验、参数校验、错误类别、资源生命周期；
-  - 纯逻辑层（如 `gtk.tess`）— 布局常量、错误消息与判定、UTF-8/C 字符串工具、枚举常量映射，无 `extern`，可 `tessc test`；
-  - `win.tess` / `posix.tess` — 平台后端（GTK3 C 库 DLL/SO 的 `extern "库名" fn` 声明），双后端公开签名与语义完全一致。
-- 后端库边界（GTK3 方案，待实现时确认）：Windows 绑定 MSYS2 提供的 `libgtk-3-0.dll` / `libgobject-2.0-0.dll` / `libglib-2.0-0.dll`；Linux 绑定 `libgtk-3.so.0` / `libgobject-2.0.so.0` / `libglib-2.0.so.0`。运行期 DLL/SO 需在系统加载器搜索路径中（Windows PATH / Linux `LD_LIBRARY_PATH` 或系统目录）。
+- **实现状态**：已落地 `VERSION`、`tess.toml`、`build.ps1`、`src/gtk/`、`tests/`、`examples/` 与完整 `README.md`（v0.1.0，GTK3 方案，87 个导出）。
+- 源码分层（参考 `Tess.Win32`）：
+  - `src/gtk/tess.gtk.tess` — 插件根模块与扁平导出层（仅 FFI 安全类型，87 个 `pub fn`，与 `tess.toml` `[lib.exports]` 一一对应）；
+  - `src/gtk/app.tess` — 封装层：GTK 初始化（`gtk_init_check`）、事件循环轮询（`iterate` / `poll` / `quit` / `run`）、`events_pending`；
+  - `src/gtk/window.tess` — 封装层：窗口（标题/尺寸/移动/展示/关闭/销毁/显示隐藏/可见性/可交互性）与通用控件操作（`widget_*` / `set_*` / `parent` / `allocated_*` / 容器 `add_child` 等）；
+  - `src/gtk/widget.tess` — 封装层：控件创建（按钮/标签/输入框/复选框/盒子/多行文本框/滚动容器/绘图区）与控件状态读写；
+  - `src/gtk/draw.tess` — 封装层：颜色（`GdkRGBA` 原生缓冲区、文字/背景颜色）、消息对话框；
+  - `src/gtk/gtk.tess` — 纯逻辑层：错误消息与判定、枚举/控件映射、`GdkRGBA`/`GtkAllocation` 布局常量、UTF-8/C 字符串与原生内存辅助，无 `extern`，可 `tessc test`；
+  - `src/gtk/win.tess` / `src/gtk/posix.tess` — 平台后端（GTK3 C 库 DLL/SO 的 `extern "库名" fn` 声明），公开签名与语义完全一致。
+- 测试：`tests/gtk_logic_test.tess`（7 组纯逻辑断言，已在本机 Windows 通过）、`tests/gtk_backend_test.tess`（封装层+后端，需 GTK3 运行库）、`tests/gtk_plugin_smoke.tess`（插件导出层冒烟，覆盖全部 87 个导出）。
+- 后端库边界：Windows 绑定 `libgtk-3-0.dll` / `libgobject-2.0-0.dll` / `libglib-2.0-0.dll`；Linux 绑定 `libgtk-3.so.0` / `libgobject-2.0.so.0` / `libglib-2.0.so.0`。运行期 DLL/SO 需在系统加载器搜索路径中（Windows PATH / Linux `LD_LIBRARY_PATH` 或系统目录）。
+- 已验证：`tessc fmt --check` 通过；`tessc check` 通过；`tessc test tests/gtk_logic_test.tess` 通过（7/7）；`build.ps1` 产出 `dist/tess.gtk.0.1.0.tlb`（win/posix 双后端均可编译）；`examples/build.ps1` 产出可执行文件。**未验证**：`gtk_backend_test` / `gtk_plugin_smoke` 的运行时路径（本机缺 GTK3 运行库，`tessc run` 在加载阶段以非零退出码失败），需在装有 GTK3 的宿主上运行。
+- 事件模型（重要）：Tess 无法向 GTK 传函数指针，故**不注册信号回调**，事件走 `gtk_main_iteration_do` 轮询 + 控件状态查询（`checkbox_active` / `entry_text` 可轮询）；按钮点击、绘图区回调不在能力范围内。
 
 ## Important constraints
 
@@ -48,23 +53,28 @@ Guidance for AI assistants and developers working in this repository.
 
 ## Commands
 
-以下命令按 `doc/Tess项目规范.md` 约定执行（`<name>` = `gtk`），源码落地后可用：
+以下命令按 `doc/Tess项目规范.md` 约定执行（`<name>` = `gtk`）：
 
 ```bash
-tessc fmt src tests examples/src
+tessc fmt src/gtk tests examples/src
 tessc check --diagnostics=json src/gtk tests examples/src
-tessc test --format=json tests/gtk_logic_test.tess
-tessc test --format=json tests/gtk_backend_test.tess
+tessc test --format=json tests/gtk_logic_test.tess   # 纯逻辑层，无 GTK 依赖
+tessc test --format=json tests/gtk_backend_test.tess # 需 GTK3 运行库与显示服务
 powershell -File build.ps1                       # 构建 dist/tess.gtk.<version>.tlb
 powershell -File build.ps1 -Platform posix       # 校验 POSIX 后端可编译（在 Linux 宿主实测）
-tessc run tests/gtk_plugin_smoke.tess            # 插件导出层冒烟 → gtk plugin smoke: ok
+tessc run tests/gtk_plugin_smoke.tess            # 插件冒烟（需 GTK3）→ gtk plugin smoke: ok
 powershell -File build.ps1 -OutputDir examples/libs && powershell -File examples/build.ps1
-examples/dist/tess_gtk_examples.exe demo         # 示例端到端 → gtk: ok
-tessc fmt --check src tests examples/src
+examples/dist/tess_gtk_examples.exe demo         # 示例端到端（需 GTK3）→ gtk: ok
+tessc fmt --check src/gtk tests examples/src
 ```
 
-- 退出码：`0` 成功；`1` 编译错误/测试失败；`2` 参数、IO 或工具链错误。
+- 退出码：`0` 成功；`1` 编译错误 / 测试失败；`2` 参数、IO 或工具链错误。
 - 诊断按稳定错误码（`E1xxx`–`E9xxx`、`R1xxx`）修复，不靠猜测。
+- **GTK3 运行库是运行时依赖**：`gtk_backend_test` 与 `gtk_plugin_smoke` 链接 GTK3 的 DLL/SO，
+  缺少时在加载阶段以非零退出码失败（无法降级）；把 GTK3 目录加入 Windows `PATH`
+  （如 MSYS2 `mingw64/bin`）或 Linux `LD_LIBRARY_PATH` 后重跑。`gtk_logic_test` 不依赖 GTK3。
+- `tessc check` 在 `tess.toml` 引用未生成的 `.tlb` 时报 `E9007`：先 `build.ps1`，或用
+  ── 暂存清单（去掉 `[plugins.*]`）配合 `--manifest` 校验。
 
 ## Layout and conventions
 

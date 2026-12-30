@@ -1,0 +1,221 @@
+// Tess.Gtk 纯逻辑层单元测试（仓库根目录运行：tessc test tests/gtk_logic_test.tess）
+// 覆盖 gtk.tess：错误消息/谓词、布局常量不变量、枚举与控件映射、颜色归一化、
+// 符号扩展、原生内存与 UTF-8/C 字符串工具。
+// 说明：Tess 的 `&` 只能借用局部变量（不能直接借用字面量），故先绑定局部变量再取借用。
+
+import "../src/gtk/gtk.tess" as g;
+
+fn bytes_of(text: String) -> [UInt8] {
+    let local = text.to_string();
+    return g::string_to_bytes(&local);
+}
+
+fn text_of(bytes: [UInt8]) -> String {
+    return g::bytes_to_string(&bytes);
+}
+
+fn is_kind_of(message: String, kind: String) -> Bool {
+    let target = kind.to_string();
+    return g::is_error_kind(&message, &target);
+}
+
+fn kind_code(kind: String) -> Int {
+    let local = kind.to_string();
+    return g::control_kind_code(&local);
+}
+
+test "error messages and predicates" {
+    let invalid = g::invalid_argument_message("width must be positive");
+    assert(invalid == "invalid argument: width must be positive", "invalid argument format");
+    assert(g::is_invalid_argument(&invalid), "is_invalid_argument");
+    assert(is_kind_of(invalid, "invalid argument"), "is_error_kind custom kind");
+    assert(!g::is_gtk_error(&invalid), "not gtk error");
+    assert(!g::is_not_supported(&invalid), "not not_supported");
+    assert(!g::is_out_of_memory(&invalid), "not out_of_memory");
+    assert(!g::is_closed(&invalid), "not closed");
+
+    let gtk = g::gtk_failed_message("gtk_window_new", 7);
+    assert(gtk == "gtk error: gtk_window_new failed (code 7)", "gtk failed format");
+    assert(g::is_gtk_error(&gtk), "is_gtk_error");
+    assert(is_kind_of(gtk, "gtk error"), "gtk error kind");
+
+    let gtk_plain = g::gtk_error_message("gtk_init_check");
+    assert(gtk_plain == "gtk error: gtk_init_check failed", "gtk plain format");
+    assert(g::is_gtk_error(&gtk_plain), "is_gtk_error plain");
+
+    let unsupported = g::not_supported_message("init");
+    assert(g::is_not_supported(&unsupported), "is_not_supported");
+    assert(is_kind_of(unsupported, "not supported"), "not supported kind");
+
+    let oom = g::out_of_memory_message();
+    assert(g::is_out_of_memory(&oom), "is_out_of_memory");
+
+    let closed = g::closed_message("window");
+    assert(closed == "closed: window is not a valid GTK handle", "closed format");
+    assert(g::is_closed(&closed), "is_closed");
+
+    let closed_widget = g::closed_message("widget");
+    assert(g::is_closed(&closed_widget), "is_closed widget");
+    assert(closed != closed_widget, "labels differ");
+
+    // 前缀必须完整匹配：kind 后面必须是 ": "。
+    let wrong = "invalid arguments: x";
+    assert(!g::is_invalid_argument(&wrong), "prefix needs colon-space boundary");
+    let empty = "";
+    assert(!g::is_invalid_argument(&empty), "empty message is not an error kind");
+
+    let custom = g::error_message("custom kind", "detail");
+    assert(is_kind_of(custom, "custom kind"), "custom kind prefix");
+    assert(!is_kind_of(custom, "custom"), "kind must match whole word");
+}
+
+test "layout constants are consistent" {
+    let rgba_size: Int = g::RGBA_SIZE;
+    let off_red: Int = g::RGBA_OFF_RED;
+    let off_green: Int = g::RGBA_OFF_GREEN;
+    let off_blue: Int = g::RGBA_OFF_BLUE;
+    let off_alpha: Int = g::RGBA_OFF_ALPHA;
+    assert(rgba_size == 32, "GdkRGBA is 32 bytes");
+    assert(off_red == 0, "red offset");
+    assert(off_green == 8, "green offset");
+    assert(off_blue == 16, "blue offset");
+    assert(off_alpha == 24, "alpha offset");
+    assert(off_alpha + 8 == rgba_size, "alpha ends at buffer end");
+
+    let rect_size: Int = g::RECT_SIZE;
+    let rect_w: Int = g::RECT_OFF_WIDTH;
+    let rect_h: Int = g::RECT_OFF_HEIGHT;
+    assert(rect_size == 16, "GtkAllocation is 16 bytes");
+    assert(rect_w == 8, "width offset");
+    assert(rect_h == 12, "height offset");
+    assert(rect_h + 4 == rect_size, "height ends at buffer end");
+
+    let d_width: Int = g::DEFAULT_WIDTH;
+    let d_height: Int = g::DEFAULT_HEIGHT;
+    assert(d_width > 0, "default width positive");
+    assert(d_height > 0, "default height positive");
+
+    let iter_ok: Int = g::ITERATION_OK;
+    let iter_empty: Int = g::ITERATION_EMPTY;
+    assert(iter_ok == 1, "iteration ok code");
+    assert(iter_empty == 0, "iteration empty code");
+    assert(iter_ok != iter_empty, "iteration codes differ");
+}
+
+test "enum mappings" {
+    let toplevel = "toplevel";
+    let popup = "popup";
+    let other = "frame";
+    assert(g::window_type_code(&toplevel) == g::WINDOW_TYPE_TOPLEVEL, "toplevel");
+    assert(g::window_type_code(&popup) == g::WINDOW_TYPE_POPUP, "popup");
+    assert(g::window_type_code(&other) == -1, "unknown window type");
+
+    let horizontal = "horizontal";
+    let vertical = "vertical";
+    assert(g::orientation_code(&horizontal) == g::ORIENTATION_HORIZONTAL, "horizontal");
+    assert(g::orientation_code(&vertical) == g::ORIENTATION_VERTICAL, "vertical");
+    assert(g::orientation_code(&other) == -1, "unknown orientation");
+
+    let fill = "fill";
+    let start = "start";
+    let end = "end";
+    let center = "center";
+    assert(g::align_code(&fill) == g::ALIGN_FILL, "fill");
+    assert(g::align_code(&start) == g::ALIGN_START, "start");
+    assert(g::align_code(&end) == g::ALIGN_END, "end");
+    assert(g::align_code(&center) == g::ALIGN_CENTER, "center");
+    assert(g::align_code(&other) == -1, "unknown align");
+
+    let always = "always";
+    let automatic = "automatic";
+    let never = "never";
+    let external = "external";
+    assert(g::policy_code(&always) == g::POLICY_ALWAYS, "always");
+    assert(g::policy_code(&automatic) == g::POLICY_AUTOMATIC, "automatic");
+    assert(g::policy_code(&never) == g::POLICY_NEVER, "never");
+    assert(g::policy_code(&external) == g::POLICY_EXTERNAL, "external");
+    assert(g::policy_code(&other) == -1, "unknown policy");
+}
+
+test "control kind mapping and constructors" {
+    assert(kind_code("button") == g::CONTROL_BUTTON, "button code");
+    assert(kind_code("label") == g::CONTROL_LABEL, "label code");
+    assert(kind_code("entry") == g::CONTROL_ENTRY, "entry code");
+    assert(kind_code("checkbox") == g::CONTROL_CHECKBOX, "checkbox code");
+    assert(kind_code("box") == g::CONTROL_BOX, "box code");
+    assert(kind_code("textview") == g::CONTROL_TEXT_VIEW, "textview code");
+    assert(kind_code("text-view") == g::CONTROL_TEXT_VIEW, "text-view alias");
+    assert(kind_code("text_view") == g::CONTROL_TEXT_VIEW, "text_view alias");
+    assert(kind_code("slider") == g::CONTROL_NONE, "unknown kind");
+
+    let code_button: Int = g::CONTROL_BUTTON;
+    let code_label: Int = g::CONTROL_LABEL;
+    let code_entry: Int = g::CONTROL_ENTRY;
+    let code_check: Int = g::CONTROL_CHECKBOX;
+    let code_box: Int = g::CONTROL_BOX;
+    let code_view: Int = g::CONTROL_TEXT_VIEW;
+    assert(g::control_ctor_name(code_button) == "gtk_button_new_with_label", "button ctor");
+    assert(g::control_ctor_name(code_label) == "gtk_label_new", "label ctor");
+    assert(g::control_ctor_name(code_entry) == "gtk_entry_new", "entry ctor");
+    assert(g::control_ctor_name(code_check) == "gtk_check_button_new_with_label", "checkbox ctor");
+    assert(g::control_ctor_name(code_box) == "gtk_box_new", "box ctor");
+    assert(g::control_ctor_name(code_view) == "gtk_text_view_new", "textview ctor");
+    assert(g::control_ctor_name(g::CONTROL_NONE) == "", "unknown ctor");
+}
+
+test "sign extension and channels" {
+    assert(g::sign_extend_i32(0) == 0, "zero");
+    assert(g::sign_extend_i32(7) == 7, "positive");
+    assert(g::sign_extend_i32(0xFFFFFFFF) == -1, "minus one");
+    assert(g::sign_extend_i32(0x80000000) == -2147483648, "min i32");
+    assert(g::sign_extend_i32(0x7FFFFFFF) == 2147483647, "max i32");
+
+    assert(g::clamp_channel(-5) == 0, "clamp low");
+    assert(g::clamp_channel(0) == 0, "clamp zero");
+    assert(g::clamp_channel(128) == 128, "clamp mid");
+    assert(g::clamp_channel(255) == 255, "clamp high");
+    assert(g::clamp_channel(300) == 255, "clamp above");
+
+    let zero_unit = g::channel_to_unit(0);
+    let full_unit = g::channel_to_unit(255);
+    assert(zero_unit == 0.0, "0 channel is 0.0");
+    assert(full_unit == 1.0, "255 channel is 1.0");
+    assert(g::is_unit_channel(zero_unit), "0.0 is unit");
+    assert(g::is_unit_channel(full_unit), "1.0 is unit");
+    let negative: Float64 = -0.5;
+    let above: Float64 = 1.5;
+    assert(!g::is_unit_channel(negative), "-0.5 is not unit");
+    assert(!g::is_unit_channel(above), "1.5 is not unit");
+}
+
+test "utf8 byte tools" {
+    let text = "hello 世界";
+    let bytes = bytes_of(text);
+    assert(bytes.len() > 6, "utf8 bytes longer than ascii prefix");
+    assert(text_of(bytes) == text, "round trip");
+    assert(g::utf8_length(&text) == text.len(), "utf8 length equals byte length");
+
+    let empty = "";
+    let empty_bytes = bytes_of(empty);
+    assert(empty_bytes.len() == 0, "empty bytes");
+    assert(text_of(empty_bytes) == "", "empty round trip");
+
+    // 非法 UTF-8 字节序列替换为 U+FFFD（3 字节）。
+    var broken: [UInt8] = [];
+    broken.push(0xFF as UInt8);
+    let decoded = text_of(broken);
+    assert(decoded.len() == 3, "replacement char is 3 utf8 bytes");
+
+    var truncated: [UInt8] = [];
+    truncated.push(0xE4 as UInt8);
+    truncated.push(0xB8 as UInt8);
+    assert(text_of(truncated).len() > 0, "truncated sequence still decodes");
+}
+
+test "native memory helpers handle null safely" {
+    // 空指针必须安全：纯逻辑层不分配内存，这里验证 null 路径不越界访问。
+    // （load_*/store_* 会直接解引用，故仅验证带空指针保护的 C 字符串工具。）
+    assert(g::cstr_length(0, 16) == 0, "null cstr has zero length");
+    assert(g::read_cstr(0, 16) == "", "null cstr reads empty");
+}
+

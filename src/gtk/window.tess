@@ -1,0 +1,530 @@
+// Tess.Gtk 窗口与控件句柄封装层
+//
+// 职责：参数校验、C 字符串（UTF-8 + NUL）原生缓冲构造与释放、句柄有效性检查、
+// GTK 错误映射为统一 `{kind}: {detail}` 错误消息、窗口/控件生命周期管理。
+// 平台差异全部经 win.tess / posix.tess（默认 import "win.tess"）后端隔离。
+
+import std::string;
+import "gtk.tess" as g;
+import "win.tess" as backend;
+
+// ---- 内部辅助 ----
+
+fn platform_problem(api: String) -> String {
+    if (!backend::is_platform_supported()) {
+        return g::not_supported_message(api);
+    }
+    return "";
+}
+
+/// 分配 NUL 终止的 UTF-8 原生缓冲并写入 `text`；失败返回 0（调用方 free_mem）。
+fn alloc_cstr(text: String) -> Int {
+    let bytes = text.len() + 1;
+    let buffer = backend::alloc_zero(bytes);
+    if (buffer == 0) {
+        return 0;
+    }
+    g::write_cstr(buffer, &text);
+    return buffer;
+}
+
+/// 读取 GLib 内部字符串（不释放）为 Tess 字符串；空指针返回空串。
+fn read_internal_string(address: Int) -> String {
+    if (address == 0) {
+        return "";
+    }
+    return backend::read_glib_string(address, 1 << 20);
+}
+
+/// 读取 GLib 分配的新字符串（调用方负责 free）为 Tess 字符串。
+fn read_owned_string(address: Int) -> String {
+    if (address == 0) {
+        return "";
+    }
+    let text = backend::read_glib_string(address, 1 << 20);
+    backend::free_mem(address);
+    return text;
+}
+
+/// 代码是否可继续（已初始化且后端可用）。
+fn ready(api: String) -> String {
+    return platform_problem(api);
+}
+
+// ---- 窗口 ----
+
+/// 窗口类型名转 GtkWindowType：`toplevel` / `popup`。
+pub fn window_type_of(kind: String) -> Result<Int, Error> {
+    let code = g::window_type_code(&kind);
+    if (code < 0) {
+        return err(Error::new(g::invalid_argument_message("window type must be 'toplevel' or 'popup'")));
+    }
+    return ok(code);
+}
+
+/// 创建顶层窗口（`type` 取 `toplevel` / `popup`，默认 `toplevel`），返回窗口句柄（> 0）。
+pub fn create_window(kind: String) -> Result<Int, Error> {
+    let platform = ready("create_window");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let code = g::window_type_code(&kind);
+    if (code < 0) {
+        return err(Error::new(g::invalid_argument_message("window type must be 'toplevel' or 'popup'")));
+    }
+    let handle = backend::window_new(code);
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_window_new")));
+    }
+    return ok(handle);
+}
+
+/// 设置窗口标题。
+pub fn set_title(window: Int, title: String) -> Result<Unit, Error> {
+    let platform = ready("set_title");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    let buffer = alloc_cstr(title);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::window_set_title(window, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+/// 读取窗口标题。
+pub fn get_title(window: Int) -> Result<String, Error> {
+    let platform = ready("get_title");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    let address = backend::window_get_title(window);
+    if (address == 0) {
+        return ok("");
+    }
+    return ok(read_internal_string(address));
+}
+
+/// 设置窗口默认尺寸（宽高必须为正）。
+pub fn set_default_size(window: Int, width: Int, height: Int) -> Result<Unit, Error> {
+    let platform = ready("set_default_size");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    if (width <= 0 || height <= 0) {
+        return err(Error::new(g::invalid_argument_message("width and height must be positive")));
+    }
+    backend::window_set_default_size(window, width, height);
+    return ok(());
+}
+
+/// 移动窗口到 (x, y)。
+pub fn move_window(window: Int, x: Int, y: Int) -> Result<Unit, Error> {
+    let platform = ready("move_window");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    backend::window_move(window, x, y);
+    return ok(());
+}
+
+/// 读取窗口当前尺寸，返回 `(width, height)` 编码的字符串 `"width x height"`。
+pub fn window_size(window: Int) -> Result<String, Error> {
+    let platform = ready("window_size");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    let buffer = backend::alloc_zero(16);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    g::store_ptr(buffer, 0, 0);
+    g::store_ptr(buffer, 8, 0);
+    backend::window_get_size(window, buffer, buffer + 8);
+    let width = g::load_ptr(buffer, 0);
+    let height = g::load_ptr(buffer, 8);
+    backend::free_mem(buffer);
+    return ok(format("{}x{}", width & 0xFFFFFFFF, height & 0xFFFFFFFF));
+}
+
+/// 展示窗口（gtk_window_present）。
+pub fn present(window: Int) -> Result<Unit, Error> {
+    let platform = ready("present");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    backend::window_present(window);
+    return ok(());
+}
+
+/// 请求关闭窗口（gtk_window_close）。
+pub fn close(window: Int) -> Result<Unit, Error> {
+    let platform = ready("close");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    backend::window_close(window);
+    return ok(());
+}
+
+/// 销毁窗口（gtk_widget_destroy）。
+pub fn destroy(window: Int) -> Result<Unit, Error> {
+    let platform = ready("destroy");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    backend::widget_destroy(window);
+    return ok(());
+}
+
+/// 显示窗口及其全部子控件（gtk_widget_show_all）。
+pub fn show_all(window: Int) -> Result<Unit, Error> {
+    let platform = ready("show_all");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    backend::widget_show_all(window);
+    return ok(());
+}
+
+/// 隐藏窗口。
+pub fn hide(window: Int) -> Result<Unit, Error> {
+    let platform = ready("hide");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (window == 0) {
+        return err(Error::new(g::closed_message("window")));
+    }
+    backend::widget_hide(window);
+    return ok(());
+}
+
+/// 窗口当前是否可见。
+pub fn is_visible(window: Int) -> Bool {
+    if (!backend::is_platform_supported()) {
+        return false;
+    }
+    if (window == 0) {
+        return false;
+    }
+    return backend::widget_get_visible(window);
+}
+
+/// 窗口是否可交互（sensitive）。
+pub fn is_sensitive(window: Int) -> Bool {
+    if (!backend::is_platform_supported()) {
+        return false;
+    }
+    if (window == 0) {
+        return false;
+    }
+    return backend::widget_get_sensitive(window);
+}
+
+// ---- 通用控件操作（窗口与控件共用 GtkWidget*） ----
+
+/// 显示控件（gtk_widget_show）。
+pub fn widget_show(widget: Int) -> Result<Unit, Error> {
+    let platform = ready("widget_show");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    backend::widget_show(widget);
+    return ok(());
+}
+
+/// 显示控件及其全部子控件（gtk_widget_show_all）。
+pub fn widget_show_all(widget: Int) -> Result<Unit, Error> {
+    let platform = ready("widget_show_all");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    backend::widget_show_all(widget);
+    return ok(());
+}
+
+/// 隐藏控件。
+pub fn widget_hide(widget: Int) -> Result<Unit, Error> {
+    let platform = ready("widget_hide");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    backend::widget_hide(widget);
+    return ok(());
+}
+
+/// 控件是否可见。
+pub fn widget_visible(widget: Int) -> Bool {
+    if (!backend::is_platform_supported()) {
+        return false;
+    }
+    if (widget == 0) {
+        return false;
+    }
+    return backend::widget_get_visible(widget);
+}
+
+/// 设置控件可见性。
+pub fn set_visible(widget: Int, visible: Bool) -> Result<Unit, Error> {
+    let platform = ready("set_visible");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    backend::widget_set_visible(widget, visible);
+    return ok(());
+}
+
+/// 设置控件是否可交互。
+pub fn set_sensitive(widget: Int, sensitive: Bool) -> Result<Unit, Error> {
+    let platform = ready("set_sensitive");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    backend::widget_set_sensitive(widget, sensitive);
+    return ok(());
+}
+
+/// 控件是否可交互。
+pub fn sensitive(widget: Int) -> Bool {
+    if (!backend::is_platform_supported()) {
+        return false;
+    }
+    if (widget == 0) {
+        return false;
+    }
+    return backend::widget_get_sensitive(widget);
+}
+
+/// 设置控件工具提示文本。
+pub fn set_tooltip(widget: Int, text: String) -> Result<Unit, Error> {
+    let platform = ready("set_tooltip");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    let buffer = alloc_cstr(text);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::widget_set_tooltip_text(widget, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+/// 控件父容器句柄；无父容器返回 0。
+pub fn parent(widget: Int) -> Int {
+    if (!backend::is_platform_supported()) {
+        return 0;
+    }
+    if (widget == 0) {
+        return 0;
+    }
+    return backend::widget_get_parent(widget);
+}
+
+/// 设置控件请求尺寸（`width` / `height` 传 -1 表示不限制）。
+pub fn set_size_request(widget: Int, width: Int, height: Int) -> Result<Unit, Error> {
+    let platform = ready("set_size_request");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    if (width == 0 || height == 0) {
+        return err(Error::new(g::invalid_argument_message("size request must not be zero")));
+    }
+    backend::widget_set_size_request(widget, width, height);
+    return ok(());
+}
+
+/// 设置控件对齐（`fill` / `start` / `end` / `center`）。
+pub fn set_halign(widget: Int, align: String) -> Result<Unit, Error> {
+    let platform = ready("set_halign");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    let code = g::align_code(&align);
+    if (code < 0) {
+        return err(Error::new(g::invalid_argument_message("align must be 'fill', 'start', 'end' or 'center'")));
+    }
+    backend::widget_set_halign(widget, code);
+    return ok(());
+}
+
+/// 设置控件垂直对齐（`fill` / `start` / `end` / `center`）。
+pub fn set_valign(widget: Int, align: String) -> Result<Unit, Error> {
+    let platform = ready("set_valign");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    let code = g::align_code(&align);
+    if (code < 0) {
+        return err(Error::new(g::invalid_argument_message("align must be 'fill', 'start', 'end' or 'center'")));
+    }
+    backend::widget_set_valign(widget, code);
+    return ok(());
+}
+
+/// 控件当前分配宽度（像素）；非法句柄返回 0。
+pub fn allocated_width(widget: Int) -> Int {
+    if (!backend::is_platform_supported()) {
+        return 0;
+    }
+    if (widget == 0) {
+        return 0;
+    }
+    return backend::widget_get_allocated_width(widget);
+}
+
+/// 控件当前分配高度（像素）；非法句柄返回 0。
+pub fn allocated_height(widget: Int) -> Int {
+    if (!backend::is_platform_supported()) {
+        return 0;
+    }
+    if (widget == 0) {
+        return 0;
+    }
+    return backend::widget_get_allocated_height(widget);
+}
+
+/// 设置控件外边距（四边同值）。
+pub fn set_margin(widget: Int, margin: Int) -> Result<Unit, Error> {
+    let platform = ready("set_margin");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    if (margin < 0) {
+        return err(Error::new(g::invalid_argument_message("margin must not be negative")));
+    }
+    backend::widget_set_margin_start(widget, margin);
+    backend::widget_set_margin_end(widget, margin);
+    backend::widget_set_margin_top(widget, margin);
+    backend::widget_set_margin_bottom(widget, margin);
+    return ok(());
+}
+
+/// 控件不透明度（0.0..1.0）；非法句柄返回 0.0。
+pub fn opacity(widget: Int) -> Float64 {
+    if (!backend::is_platform_supported()) {
+        return 0.0;
+    }
+    if (widget == 0) {
+        return 0.0;
+    }
+    return backend::widget_get_opacity(widget);
+}
+
+/// 设置控件不透明度（0.0..1.0）。
+pub fn set_opacity(widget: Int, value: Float64) -> Result<Unit, Error> {
+    let platform = ready("set_opacity");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (widget == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    if (!g::is_unit_channel(value)) {
+        return err(Error::new(g::invalid_argument_message("opacity must be within 0.0..1.0")));
+    }
+    backend::widget_set_opacity(widget, value);
+    return ok(());
+}
+
+/// 设置容器内边距（gtk_container_set_border_width）。
+pub fn set_border_width(container: Int, border: Int) -> Result<Unit, Error> {
+    let platform = ready("set_border_width");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (container == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    if (border < 0) {
+        return err(Error::new(g::invalid_argument_message("border width must not be negative")));
+    }
+    backend::container_set_border_width(container, border);
+    return ok(());
+}
+
+/// 把子控件添加到容器（窗口或容器控件）。
+pub fn add_child(container: Int, child: Int) -> Result<Unit, Error> {
+    let platform = ready("add_child");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (container == 0 || child == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    backend::container_add(container, child);
+    return ok(());
+}
+
+/// 从容器中移除子控件。
+pub fn remove_child(container: Int, child: Int) -> Result<Unit, Error> {
+    let platform = ready("remove_child");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (container == 0 || child == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    backend::container_remove(container, child);
+    return ok(());
+}

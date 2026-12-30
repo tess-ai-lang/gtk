@@ -1,0 +1,350 @@
+// Tess.Gtk 封装层 + 后端实测（仓库根目录运行：tessc test tests/gtk_backend_test.tess）
+// 覆盖：参数校验错误类别、句柄失效检测、C 字符串/原生缓冲往返、控件创建与属性、
+// 事件循环单步、颜色辅助；真实 GTK 行为（窗口创建/显示/关闭）在宿主装有 GTK3 运行库
+// 时才会被执行（无 GTK 时相关断言降级为「错误类别正确」）。
+//
+// 降级说明：本测试不假定宿主装有 GTK3。`app::init()` 失败（gtk_init_check 返回 0，
+// 例如无显示服务或 DLL/SO 缺失）时，除纯逻辑断言外的 GTK 断言会跳过。
+
+import std::string;
+import "../src/gtk/gtk.tess" as g;
+import "../src/gtk/win.tess" as backend;
+import "../src/gtk/app.tess" as app;
+import "../src/gtk/window.tess" as window;
+import "../src/gtk/widget.tess" as widget;
+import "../src/gtk/draw.tess" as draw;
+
+// 通过执行后端分配器实现原生缓冲（纯逻辑层不分配内存）。
+fn backend_alloc(size: Int) -> Int {
+    return backend::alloc_zero(size);
+}
+
+fn backend_free(ptr: Int) -> Unit {
+    backend::free_mem(ptr);
+    return;
+}
+
+// ---- 断言辅助 ----
+
+fn expect_int(r: Result<Int, Error>, ctx: String) -> Int {
+    match (r) {
+        case ok(v) => {
+            return v;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_text(r: Result<String, Error>, ctx: String) -> String {
+    match (r) {
+        case ok(v) => {
+            return v;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_unit(r: Result<Unit, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            return;
+        }
+        case err(e) => {
+            panic(format("{}: {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_invalid_unit(r: Result<Unit, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected invalid argument", ctx));
+        }
+        case err(e) => {
+            let msg = e.message.to_string();
+            assert(g::is_invalid_argument(&msg), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_invalid_int(r: Result<Int, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected invalid argument", ctx));
+        }
+        case err(e) => {
+            let msg = e.message.to_string();
+            assert(g::is_invalid_argument(&msg), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_closed_unit(r: Result<Unit, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected closed", ctx));
+        }
+        case err(e) => {
+            let msg = e.message.to_string();
+            assert(g::is_closed(&msg), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_closed_int(r: Result<Int, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected closed", ctx));
+        }
+        case err(e) => {
+            let msg = e.message.to_string();
+            assert(g::is_closed(&msg), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_closed_text(r: Result<String, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected closed", ctx));
+        }
+        case err(e) => {
+            let msg = e.message.to_string();
+            assert(g::is_closed(&msg), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+fn expect_err_invalid_text(r: Result<String, Error>, ctx: String) -> Unit {
+    match (r) {
+        case ok(_) => {
+            panic(format("{}: expected invalid argument", ctx));
+        }
+        case err(e) => {
+            let msg = e.message.to_string();
+            assert(g::is_invalid_argument(&msg), format("{}: got {}", ctx, e.message));
+        }
+    }
+}
+
+/// GTK 是否可用：init 成功才跑真实 GTK 断言。
+fn gtk_ready() -> Bool {
+    match (app::init()) {
+        case ok(_) => {
+            return true;
+        }
+        case err(_) => {
+            return false;
+        }
+    }
+}
+
+// ---- 纯逻辑路径（不需要 GTK） ----
+
+test "argument validation without GTK" {
+    let empty = "";
+    expect_err_invalid_int(window::create_window(empty), "create_window empty type");
+    let bad_type = "dialog";
+    expect_err_invalid_int(window::create_window(bad_type), "create_window bad type");
+
+    let zero = 0;
+    expect_err_closed_unit(window::set_title(zero, "t"), "set_title zero handle");
+    expect_err_closed_unit(window::set_default_size(zero, 10, 10), "set_default_size zero handle");
+    expect_err_closed_text(window::get_title(zero), "get_title zero handle");
+    expect_err_closed_text(window::window_size(zero), "window_size zero handle");
+
+    // 尺寸必须为正。
+    expect_err_invalid_unit(window::set_default_size(1, 0, 10), "set_default_size zero width");
+    expect_err_invalid_unit(window::set_default_size(1, 10, -1), "set_default_size negative height");
+
+    // 控件参数校验。
+    let unknown_kind = "slider";
+    expect_err_invalid_int(widget::create_control(unknown_kind, "x"), "create_control unknown kind");
+    let bad_direction = "diagonal";
+    expect_err_invalid_int(widget::create_box(bad_direction, 0), "create_box bad direction");
+    let negative_spacing = -1;
+    expect_err_invalid_int(widget::create_box(bad_direction, negative_spacing), "create_box bad spacing");
+
+    // 控件句柄失效。
+    expect_err_closed_unit(widget::set_label_text(zero, "x"), "set_label_text zero handle");
+    expect_err_closed_text(widget::label_text(zero), "label_text zero handle");
+    expect_err_closed_unit(widget::set_entry_text(zero, "x"), "set_entry_text zero handle");
+    expect_err_closed_text(widget::entry_text(zero), "entry_text zero handle");
+    expect_err_closed_unit(widget::set_button_label(zero, "x"), "set_button_label zero handle");
+    expect_err_closed_text(widget::button_label(zero), "button_label zero handle");
+
+    assert(!widget::checkbox_active(zero), "checkbox_active zero handle is false");
+    assert(!window::is_visible(zero), "is_visible zero handle is false");
+    assert(!window::sensitive(zero), "sensitive zero handle is false");
+    assert(window::parent(zero) == 0, "parent zero handle is 0");
+    assert(window::allocated_width(zero) == 0, "allocated_width zero handle is 0");
+    assert(window::allocated_height(zero) == 0, "allocated_height zero handle is 0");
+
+    // 颜色/不透明度参数校验。
+    expect_err_invalid_unit(window::set_opacity(1, 1.5), "set_opacity above range");
+    let negative: Float64 = -0.25;
+    expect_err_invalid_unit(window::set_opacity(1, negative), "set_opacity below range");
+    expect_err_invalid_unit(window::set_margin(1, -1), "set_margin negative");
+    expect_err_invalid_unit(window::set_border_width(1, -1), "set_border_width negative");
+    expect_err_invalid_unit(window::set_size_request(1, 0, 10), "set_size_request zero width");
+    let bad_align = "middle";
+    expect_err_invalid_unit(window::set_halign(1, bad_align), "set_halign bad align");
+    expect_err_invalid_unit(window::set_valign(1, bad_align), "set_valign bad align");
+
+    // 颜色通道裁剪。
+    let clamped = g::clamp_channel(300);
+    assert(clamped == 255, "channel clamps at 255");
+    let unit = g::channel_to_unit(255);
+    assert(unit == 1.0, "255 channel is 1.0");
+}
+
+test "buffer helpers round trip" {
+    // 用 gtk 后端的 g_malloc0 分配，验证 C 字符串写入/读取往返。
+    let buffer = backend_alloc(64);
+    assert(buffer != 0, "alloc succeeded");
+    let title = "Tess 窗口";
+    let written = g::write_cstr(buffer, &title);
+    assert(written == title.len(), "cstr length matches");
+    let read_back = g::read_cstr(buffer, 64);
+    assert(read_back == title, "cstr round trip");
+    let length = g::cstr_length(buffer, 64);
+    assert(length == title.len(), "cstr_length matches");
+    g::mem_zero(buffer, 64);
+    assert(g::cstr_length(buffer, 64) == 0, "memset zero clears");
+    backend_free(buffer);
+
+    // 16 位/32 位小端读写。
+    let scratch = backend_alloc(16);
+    assert(scratch != 0, "scratch alloc");
+    g::store_u32_le(scratch, 0, 0x12345678);
+    let value = g::load_u32_le(scratch, 0);
+    assert(value == 0x12345678, "u32 round trip");
+    g::store_ptr(scratch, 8, 0x1122334455667788);
+    let ptr_value = g::load_ptr(scratch, 8);
+    assert(ptr_value == 0x1122334455667788, "ptr round trip");
+    backend_free(scratch);
+}
+
+// ---- 真实 GTK 路径（宿主需有 GTK3 运行库与显示服务） ----
+
+test "gtk lifecycle when available" {
+    if (!gtk_ready()) {
+        // 无 GTK 运行库或无显示服务：跳过真实 GTK 断言（已在上面的纯逻辑断言中覆盖参数校验）。
+        return;
+    }
+
+    // 创建窗口、设置标题、尺寸、显示、读取。
+    let toplevel = "toplevel";
+    let win = expect_int(window::create_window(toplevel), "create_window");
+    assert(win != 0, "window handle non zero");
+
+    expect_unit(window::set_title(win, "Tess.Gtk 窗口"), "set_title");
+    let title = expect_text(window::get_title(win), "get_title");
+    assert(title == "Tess.Gtk 窗口", "title round trip");
+
+    expect_unit(window::set_default_size(win, 640, 480), "set_default_size");
+    expect_unit(window::move_window(win, 40, 60), "move_window");
+    expect_unit(window::present(win), "present");
+    expect_unit(window::show_all(win), "show_all");
+
+    // 子控件：盒子 + 标签 + 按钮 + 输入框 + 复选框。
+    let box = expect_int(widget::create_box("vertical", 8), "create_box");
+    expect_unit(window::add_child(win, box), "add_child box");
+
+    let label = expect_int(widget::create_label("标签"), "create_label");
+    expect_unit(widget::box_append(box, label, false, false, 4), "box_append label");
+    let label_value = expect_text(widget::label_text(label), "label_text");
+    assert(label_value == "标签", "label round trip");
+    expect_unit(widget::set_label_text(label, "新标签"), "set_label_text");
+    let label_value2 = expect_text(widget::label_text(label), "label_text 2");
+    assert(label_value2 == "新标签", "label update");
+
+    let button = expect_int(widget::create_button("确定"), "create_button");
+    expect_unit(widget::box_append(box, button, false, false, 4), "box_append button");
+    let button_text = expect_text(widget::button_label(button), "button_label");
+    assert(button_text == "确定", "button label round trip");
+    expect_unit(widget::set_button_label(button, "关闭"), "set_button_label");
+    let button_text2 = expect_text(widget::button_label(button), "button_label 2");
+    assert(button_text2 == "关闭", "button label update");
+
+    let entry = expect_int(widget::create_entry(), "create_entry");
+    expect_unit(widget::box_append(box, entry, true, true, 4), "box_append entry");
+    expect_unit(widget::set_entry_text(entry, "输入 文本"), "set_entry_text");
+    let entry_value = expect_text(widget::entry_text(entry), "entry_text");
+    assert(entry_value == "输入 文本", "entry round trip");
+    expect_unit(widget::set_entry_placeholder(entry, "请输入"), "set_entry_placeholder");
+    expect_unit(widget::set_entry_width_chars(entry, 20), "set_entry_width_chars");
+
+    let checkbox = expect_int(widget::create_checkbox("启用"), "create_checkbox");
+    expect_unit(widget::box_append(box, checkbox, false, false, 4), "box_append checkbox");
+    assert(!widget::checkbox_active(checkbox), "checkbox initially false");
+    expect_unit(widget::set_checkbox_active(checkbox, true), "set_checkbox_active");
+    assert(widget::checkbox_active(checkbox), "checkbox active after set");
+
+    // 多行文本框。
+    let view = expect_int(widget::create_text_view(), "create_text_view");
+    expect_unit(widget::box_append(box, view, true, true, 4), "box_append text_view");
+    expect_unit(widget::set_text_view_text(view, "第一行\n第二行"), "set_text_view_text");
+    let view_text = expect_text(widget::text_view_text(view), "text_view_text");
+    assert(view_text == "第一行\n第二行", "text view round trip");
+
+    // 滚动区、绘图区。
+    let scrolled = expect_int(widget::create_scrolled_window(100, 80), "create_scrolled_window");
+    expect_unit(widget::set_scroll_policy(scrolled, "automatic", "automatic"), "set_scroll_policy");
+    let area = expect_int(widget::create_drawing_area(), "create_drawing_area");
+    assert(area != 0, "drawing area created");
+    expect_unit(widget::box_append(box, scrolled, true, true, 4), "box_append scrolled");
+    expect_unit(widget::box_append(box, area, true, true, 4), "box_append area");
+
+    // 控件属性。
+    expect_unit(window::set_sensitive(button, false), "set_sensitive false");
+    assert(!window::sensitive(button), "button insensitive");
+    expect_unit(window::set_sensitive(button, true), "set_sensitive true");
+    assert(window::sensitive(button), "button sensitive");
+    expect_unit(window::set_tooltip(button, "提示"), "set_tooltip");
+    expect_unit(window::set_margin(button, 6), "set_margin");
+    expect_unit(window::set_opacity(button, 0.5), "set_opacity");
+    let op = window::opacity(button);
+    assert(op > 0.4 && op < 0.6, "opacity round trip");
+    let hidden = "center";
+    expect_unit(window::set_halign(button, hidden), "set_halign center");
+    expect_unit(window::set_valign(button, hidden), "set_valign center");
+
+    // 颜色设置不崩溃。
+    expect_unit(draw::set_text_color(button, 255, 0, 0, 255), "set_text_color");
+    expect_unit(draw::set_background_color(button, 0, 0, 255, 255), "set_background_color");
+
+    // 事件循环单步（不阻塞）。
+    let polled = app::iterate(false);
+    match (polled) {
+        case ok(_) => {
+            assert(true, "iterate ok");
+        }
+        case err(e) => {
+            panic(format("iterate: {}", e.message));
+        }
+    }
+    let pending = app::events_pending();
+    if (pending) {
+        assert(true, "events pending");
+    } else {
+        assert(true, "no events pending");
+    }
+
+    // 关闭窗口。
+    expect_unit(window::close(win), "close window");
+    // 处理关闭事件（若有）。
+    let again = app::iterate(false);
+    match (again) {
+        case ok(_) => {
+            assert(true, "iterate after close ok");
+        }
+        case err(e) => {
+            panic(format("iterate after close: {}", e.message));
+        }
+    }
+}

@@ -1,0 +1,481 @@
+// Tess.Gtk 控件封装层（按钮 / 标签 / 输入框 / 复选框 / 盒子 / 文本框 / 滚动区 / 绘图区）
+//
+// 职责：控件创建与参数校验、C 字符串缓冲构造与释放、控件状态读写（事件采用
+// `gtk_main_iteration_do` 轮询 + 控件状态查询的非回调路线，故按钮是否被按下需由宿主
+// 自行观察状态，复选框的 active 状态可轮询）。
+// 平台差异全部经 win.tess / posix.tess（默认 import "win.tess"）后端隔离。
+
+import std::string;
+import "gtk.tess" as g;
+import "win.tess" as backend;
+
+// ---- 内部辅助 ----
+
+fn platform_problem(api: String) -> String {
+    if (!backend::is_platform_supported()) {
+        return g::not_supported_message(api);
+    }
+    return "";
+}
+
+fn alloc_cstr(text: String) -> Int {
+    let bytes = text.len() + 1;
+    let buffer = backend::alloc_zero(bytes);
+    if (buffer == 0) {
+        return 0;
+    }
+    g::write_cstr(buffer, &text);
+    return buffer;
+}
+
+fn read_internal_string(address: Int) -> String {
+    if (address == 0) {
+        return "";
+    }
+    return backend::read_glib_string(address, 1 << 20);
+}
+
+/// 控件句柄合法性与平台能力检查；返回空串表示可用。
+fn widget_problem(widget: Int, api: String) -> String {
+    let platform = platform_problem(api);
+    if (platform.len() > 0) {
+        return platform;
+    }
+    if (widget == 0) {
+        return g::closed_message("widget");
+    }
+    return "";
+}
+
+// ---- 通用：按种类创建控件 ----
+
+/// 按种类名创建控件，返回控件句柄（> 0）。
+/// `kind` 取 `button` / `label` / `entry` / `checkbox` / `box` / `textview`（`text-view`、
+/// `text_view` 亦可）；`text` 为标签文字（无文字种类忽略）。
+pub fn create_control(kind: String, text: String) -> Result<Int, Error> {
+    let platform = platform_problem("create_control");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let code = g::control_kind_code(&kind);
+    if (code == g::CONTROL_NONE) {
+        return err(Error::new(g::invalid_argument_message("control kind must be 'button', 'label', 'entry', 'checkbox', 'box' or 'textview'")));
+    }
+    let label_buffer = alloc_cstr(text);
+    if (label_buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    var handle = 0;
+    if (code == g::CONTROL_BUTTON) {
+        handle = backend::button_new_with_label(label_buffer);
+    } else if (code == g::CONTROL_LABEL) {
+        handle = backend::label_new(label_buffer);
+    } else if (code == g::CONTROL_ENTRY) {
+        handle = backend::entry_new();
+    } else if (code == g::CONTROL_CHECKBOX) {
+        handle = backend::check_button_new_with_label(label_buffer);
+    } else if (code == g::CONTROL_BOX) {
+        handle = backend::box_new(g::ORIENTATION_HORIZONTAL, 0);
+    } else {
+        handle = backend::text_view_new();
+    }
+    backend::free_mem(label_buffer);
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("control creation")));
+    }
+    return ok(handle);
+}
+
+// ---- 按钮 ----
+
+/// 创建带文字按钮（gtk_button_new_with_label）。
+pub fn create_button(label: String) -> Result<Int, Error> {
+    let platform = platform_problem("create_button");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let buffer = alloc_cstr(label);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    let handle = backend::button_new_with_label(buffer);
+    backend::free_mem(buffer);
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_button_new_with_label")));
+    }
+    return ok(handle);
+}
+
+/// 设置按钮文字。
+pub fn set_button_label(button: Int, label: String) -> Result<Unit, Error> {
+    let problem = widget_problem(button, "set_button_label");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = alloc_cstr(label);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::button_set_label(button, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+/// 读取按钮文字。
+pub fn button_label(button: Int) -> Result<String, Error> {
+    let problem = widget_problem(button, "button_label");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let address = backend::button_get_label(button);
+    if (address == 0) {
+        return ok("");
+    }
+    return ok(read_internal_string(address));
+}
+
+// ---- 标签 ----
+
+/// 创建标签（gtk_label_new）。
+pub fn create_label(text: String) -> Result<Int, Error> {
+    let platform = platform_problem("create_label");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let buffer = alloc_cstr(text);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    let handle = backend::label_new(buffer);
+    backend::free_mem(buffer);
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_label_new")));
+    }
+    return ok(handle);
+}
+
+/// 设置标签文字。
+pub fn set_label_text(label: Int, text: String) -> Result<Unit, Error> {
+    let problem = widget_problem(label, "set_label_text");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = alloc_cstr(text);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::label_set_text(label, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+/// 读取标签文字。
+pub fn label_text(label: Int) -> Result<String, Error> {
+    let problem = widget_problem(label, "label_text");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let address = backend::label_get_text(label);
+    if (address == 0) {
+        return ok("");
+    }
+    return ok(read_internal_string(address));
+}
+
+/// 设置标签水平对齐（0.0 左 .. 1.0 右）。
+pub fn set_label_xalign(label: Int, align: Float64) -> Result<Unit, Error> {
+    let problem = widget_problem(label, "set_label_xalign");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    if (!g::is_unit_channel(align)) {
+        return err(Error::new(g::invalid_argument_message("xalign must be within 0.0..1.0")));
+    }
+    backend::label_set_xalign(label, align);
+    return ok(());
+}
+
+// ---- 输入框 ----
+
+/// 创建单行输入框（gtk_entry_new）。
+pub fn create_entry() -> Result<Int, Error> {
+    let platform = platform_problem("create_entry");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let handle = backend::entry_new();
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_entry_new")));
+    }
+    return ok(handle);
+}
+
+/// 设置输入框文本。
+pub fn set_entry_text(entry: Int, text: String) -> Result<Unit, Error> {
+    let problem = widget_problem(entry, "set_entry_text");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = alloc_cstr(text);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::entry_set_text(entry, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+/// 读取输入框文本。
+pub fn entry_text(entry: Int) -> Result<String, Error> {
+    let problem = widget_problem(entry, "entry_text");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let address = backend::entry_get_text(entry);
+    if (address == 0) {
+        return ok("");
+    }
+    return ok(read_internal_string(address));
+}
+
+/// 设置输入框占位提示文字。
+pub fn set_entry_placeholder(entry: Int, text: String) -> Result<Unit, Error> {
+    let problem = widget_problem(entry, "set_entry_placeholder");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = alloc_cstr(text);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::entry_set_placeholder_text(entry, buffer);
+    backend::free_mem(buffer);
+    return ok(());
+}
+
+/// 设置输入框字符宽度（宽度必须为正）。
+pub fn set_entry_width_chars(entry: Int, chars: Int) -> Result<Unit, Error> {
+    let problem = widget_problem(entry, "set_entry_width_chars");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    if (chars <= 0) {
+        return err(Error::new(g::invalid_argument_message("width chars must be positive")));
+    }
+    backend::entry_set_width_chars(entry, chars);
+    return ok(());
+}
+
+// ---- 复选框 ----
+
+/// 创建带文字复选框（gtk_check_button_new_with_label）。
+pub fn create_checkbox(label: String) -> Result<Int, Error> {
+    let platform = platform_problem("create_checkbox");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let buffer = alloc_cstr(label);
+    if (buffer == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    let handle = backend::check_button_new_with_label(buffer);
+    backend::free_mem(buffer);
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_check_button_new_with_label")));
+    }
+    return ok(handle);
+}
+
+/// 复选框当前选中状态（gtk_toggle_button_get_active）；非法句柄返回 false。
+pub fn checkbox_active(checkbox: Int) -> Bool {
+    if (!backend::is_platform_supported()) {
+        return false;
+    }
+    if (checkbox == 0) {
+        return false;
+    }
+    return backend::toggle_button_get_active(checkbox);
+}
+
+/// 设置复选框选中状态。
+pub fn set_checkbox_active(checkbox: Int, active: Bool) -> Result<Unit, Error> {
+    let problem = widget_problem(checkbox, "set_checkbox_active");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    backend::toggle_button_set_active(checkbox, active);
+    return ok(());
+}
+
+// ---- 盒子 ----
+
+/// 创建盒子容器（gtk_box_new）：`direction` 取 `horizontal` / `vertical`，`spacing` 为间距（像素）。
+pub fn create_box(direction: String, spacing: Int) -> Result<Int, Error> {
+    let platform = platform_problem("create_box");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let code = g::orientation_code(&direction);
+    if (code < 0) {
+        return err(Error::new(g::invalid_argument_message("direction must be 'horizontal' or 'vertical'")));
+    }
+    if (spacing < 0) {
+        return err(Error::new(g::invalid_argument_message("spacing must not be negative")));
+    }
+    let handle = backend::box_new(code, spacing);
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_box_new")));
+    }
+    return ok(handle);
+}
+
+/// 把子控件打包到盒子末尾（gtk_box_pack_start）。
+pub fn box_append(box: Int, child: Int, expand: Bool, fill: Bool, padding: Int) -> Result<Unit, Error> {
+    let problem = widget_problem(box, "box_append");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    if (child == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    if (padding < 0) {
+        return err(Error::new(g::invalid_argument_message("padding must not be negative")));
+    }
+    backend::box_pack_start(box, child, expand, fill, padding);
+    return ok(());
+}
+
+/// 把子控件打包到盒子前端（gtk_box_pack_end）。
+pub fn box_prepend(box: Int, child: Int, expand: Bool, fill: Bool, padding: Int) -> Result<Unit, Error> {
+    let problem = widget_problem(box, "box_prepend");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    if (child == 0) {
+        return err(Error::new(g::closed_message("widget")));
+    }
+    if (padding < 0) {
+        return err(Error::new(g::invalid_argument_message("padding must not be negative")));
+    }
+    backend::box_pack_end(box, child, expand, fill, padding);
+    return ok(());
+}
+
+/// 设置盒子间距。
+pub fn set_box_spacing(box: Int, spacing: Int) -> Result<Unit, Error> {
+    let problem = widget_problem(box, "set_box_spacing");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    if (spacing < 0) {
+        return err(Error::new(g::invalid_argument_message("spacing must not be negative")));
+    }
+    backend::box_set_spacing(box, spacing);
+    return ok(());
+}
+
+// ---- 多行文本框 ----
+
+/// 创建多行文本框（gtk_text_view_new）。
+pub fn create_text_view() -> Result<Int, Error> {
+    let platform = platform_problem("create_text_view");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let handle = backend::text_view_new();
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_text_view_new")));
+    }
+    return ok(handle);
+}
+
+/// 设置多行文本框内容（gtk_text_buffer_set_text）。
+pub fn set_text_view_text(view: Int, text: String) -> Result<Unit, Error> {
+    let problem = widget_problem(view, "set_text_view_text");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = backend::text_view_get_buffer(view);
+    if (buffer == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_text_view_get_buffer")));
+    }
+    let cstr = alloc_cstr(text);
+    if (cstr == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::text_buffer_set_text(buffer, cstr, -1);
+    backend::free_mem(cstr);
+    return ok(());
+}
+
+/// 读取多行文本框内容（gtk_text_buffer_get_bounds + get_text）。
+pub fn text_view_text(view: Int) -> Result<String, Error> {
+    let problem = widget_problem(view, "text_view_text");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let buffer = backend::text_view_get_buffer(view);
+    if (buffer == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_text_view_get_buffer")));
+    }
+    // GtkTextIter 在 x86-64 上约 96 字节；按 128 字节分配两个迭代器更安全。
+    let iters = backend::alloc_zero(256);
+    if (iters == 0) {
+        return err(Error::new(g::out_of_memory_message()));
+    }
+    backend::text_buffer_get_bounds(buffer, iters, iters + 128);
+    let address = backend::text_buffer_get_text(buffer, iters, iters + 128, true);
+    backend::free_mem(iters);
+    if (address == 0) {
+        return ok("");
+    }
+    let text = backend::read_glib_string(address, 1 << 20);
+    backend::free_mem(address);
+    return ok(text);
+}
+
+// ---- 滚动区与绘图区 ----
+
+/// 创建滚动容器（gtk_scrolled_window_new），`width` / `height` 传 0 表示自动。
+pub fn create_scrolled_window(width: Int, height: Int) -> Result<Int, Error> {
+    let platform = platform_problem("create_scrolled_window");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    if (width < 0 || height < 0) {
+        return err(Error::new(g::invalid_argument_message("minimum size must not be negative")));
+    }
+    let handle = backend::scrolled_window_new(width, height);
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_scrolled_window_new")));
+    }
+    return ok(handle);
+}
+
+/// 设置滚动容器的滚动策略：`horizontal` / `vertical` 取 `always` / `automatic` / `never` / `external`。
+pub fn set_scroll_policy(scrolled: Int, horizontal: String, vertical: String) -> Result<Unit, Error> {
+    let problem = widget_problem(scrolled, "set_scroll_policy");
+    if (problem.len() > 0) {
+        return err(Error::new(problem));
+    }
+    let hcode = g::policy_code(&horizontal);
+    let vcode = g::policy_code(&vertical);
+    if (hcode < 0 || vcode < 0) {
+        return err(Error::new(g::invalid_argument_message("policy must be 'always', 'automatic', 'never' or 'external'")));
+    }
+    backend::scrolled_window_set_policy(scrolled, hcode, vcode);
+    return ok(());
+}
+
+/// 创建绘图区（gtk_drawing_area_new）。
+pub fn create_drawing_area() -> Result<Int, Error> {
+    let platform = platform_problem("create_drawing_area");
+    if (platform.len() > 0) {
+        return err(Error::new(platform));
+    }
+    let handle = backend::drawing_area_new();
+    if (handle == 0) {
+        return err(Error::new(g::gtk_error_message("gtk_drawing_area_new")));
+    }
+    return ok(handle);
+}

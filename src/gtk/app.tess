@@ -1,0 +1,69 @@
+// Tess.Gtk 应用与事件循环封装层
+//
+// 职责：GTK 初始化、主循环轮询（非回调路线，宿主自行查询控件状态）、平台能力判定。
+// 平台差异（GTK3 的 DLL / SO 名称）全部经 win.tess / posix.tess 后端隔离。
+
+import "gtk.tess" as g;
+import "win.tess" as backend;
+
+/// 当前后端是否可实际调用 GTK。
+pub fn is_supported() -> Bool {
+    return backend::is_platform_supported();
+}
+
+/// 初始化 GTK（gtk_init_check），无显示服务时返回错误而不是终止进程。
+pub fn init() -> Result<Unit, Error> {
+    if (!backend::is_platform_supported()) {
+        return err(Error::new(g::not_supported_message("init")));
+    }
+    if (!backend::init_check()) {
+        return err(Error::new(g::gtk_error_message("gtk_init_check")));
+    }
+    return ok(());
+}
+
+/// 是否有待处理事件（gtk_events_pending）。
+pub fn events_pending() -> Bool {
+    if (!backend::is_platform_supported()) {
+        return false;
+    }
+    return backend::events_pending();
+}
+
+/// 单步事件迭代：`blocking` 为 true 时无事件则阻塞等待，false 时立即返回。
+/// 返回 true 表示事件循环仍在运行（gtk_main_iteration_do 返回非 0），
+/// false 表示主循环已退出（宿主应结束 `loop_until_closed` / 自己的轮询）。
+pub fn iterate(blocking: Bool) -> Result<Bool, Error> {
+    if (!backend::is_platform_supported()) {
+        return err(Error::new(g::not_supported_message("iterate")));
+    }
+    let rc = backend::main_iteration_do(blocking);
+    return ok(rc != 0);
+}
+
+/// 立即轮询一次事件（等价 `iterate(false)`），返回是否仍有主循环在运行。
+pub fn poll() -> Result<Bool, Error> {
+    return iterate(false);
+}
+
+/// 请求退出主循环（gtk_main_quit）。
+pub fn quit() -> Result<Unit, Error> {
+    if (!backend::is_platform_supported()) {
+        return err(Error::new(g::not_supported_message("quit")));
+    }
+    backend::main_quit();
+    return ok(());
+}
+
+/// 阻塞主循环：持续迭代直到 gtk_main_quit 被调用（宿主需自行保证有退出路径）。
+pub fn run() -> Result<Unit, Error> {
+    if (!backend::is_platform_supported()) {
+        return err(Error::new(g::not_supported_message("run")));
+    }
+    var running = true;
+    while (running) {
+        let rc = backend::main_iteration_do(true);
+        running = rc != 0;
+    }
+    return ok(());
+}

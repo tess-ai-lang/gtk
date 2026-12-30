@@ -1,0 +1,9 @@
+[package]
+name = "tess_gtk_examples"
+version = "0.1.0"
+
+[build]
+plugin-mode = "static"
+
+[plugins.tess_gtk]
+tlb = "libs/tess.gtk.0.1.0.tlb"

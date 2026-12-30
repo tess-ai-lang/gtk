@@ -1,0 +1,498 @@
+// Tess.Gtk 共享辅助模块（平台无关纯逻辑层）
+//
+// 本模块只包含与平台无关的纯逻辑：GTK/GLib 的常量、枚举映射、原生缓冲区布局常量、
+// 错误消息构造与判定、UTF-8 ↔ NUL 结尾 C 字符串辅助、原生内存读写辅助。
+// 不声明任何 extern 符号，供 win.tess / posix.tess（平台后端）、封装层
+// （app.tess / window.tess / widget.tess / draw.tess）与根导出层 tess.gtk.tess 共用，
+// 可被 tessc test 直接单测。
+
+import std::string;
+
+// ---- 错误类别前缀 ----
+
+pub const KIND_INVALID_ARGUMENT: String = "invalid argument";
+pub const KIND_GTK_ERROR: String = "gtk error";
+pub const KIND_NOT_SUPPORTED: String = "not supported";
+pub const KIND_OUT_OF_MEMORY: String = "out of memory";
+pub const KIND_CLOSED: String = "closed";
+
+// ---- 平台标签 ----
+
+pub const PLATFORM_WIN: String = "windows";
+pub const PLATFORM_POSIX: String = "linux";
+
+// ---- GtkWindowType 枚举 ----
+
+pub const WINDOW_TYPE_TOPLEVEL: Int = 0;
+pub const WINDOW_TYPE_POPUP: Int = 1;
+
+// ---- GtkOrientation 枚举 ----
+
+pub const ORIENTATION_HORIZONTAL: Int = 0;
+pub const ORIENTATION_VERTICAL: Int = 1;
+
+// ---- GtkAlign 枚举 ----
+
+pub const ALIGN_FILL: Int = 0;
+pub const ALIGN_START: Int = 1;
+pub const ALIGN_END: Int = 2;
+pub const ALIGN_CENTER: Int = 3;
+
+// ---- GtkPolicyType（GtkScrolledWindow） ----
+
+pub const POLICY_ALWAYS: Int = 0;
+pub const POLICY_AUTOMATIC: Int = 1;
+pub const POLICY_NEVER: Int = 2;
+pub const POLICY_EXTERNAL: Int = 3;
+
+// ---- 控件种类代码 ----
+
+pub const CONTROL_NONE: Int = 0;
+pub const CONTROL_BUTTON: Int = 1;
+pub const CONTROL_LABEL: Int = 2;
+pub const CONTROL_ENTRY: Int = 3;
+pub const CONTROL_CHECKBOX: Int = 4;
+pub const CONTROL_BOX: Int = 5;
+pub const CONTROL_TEXT_VIEW: Int = 6;
+
+// ---- GdkRGBA 布局（x86-64，4 个 Float64，32 字节） ----
+
+pub const RGBA_SIZE: Int = 32;
+pub const RGBA_OFF_RED: Int = 0;
+pub const RGBA_OFF_GREEN: Int = 8;
+pub const RGBA_OFF_BLUE: Int = 16;
+pub const RGBA_OFF_ALPHA: Int = 24;
+
+// ---- GtkAllocation / GdkRectangle 布局（4 个 Int32，16 字节） ----
+
+pub const RECT_SIZE: Int = 16;
+pub const RECT_OFF_X: Int = 0;
+pub const RECT_OFF_Y: Int = 4;
+pub const RECT_OFF_WIDTH: Int = 8;
+pub const RECT_OFF_HEIGHT: Int = 12;
+
+// ---- 事件循环状态码 ----
+
+pub const ITERATION_OK: Int = 1;
+pub const ITERATION_EMPTY: Int = 0;
+
+// ---- 默认尺寸 ----
+
+pub const DEFAULT_WIDTH: Int = 480;
+pub const DEFAULT_HEIGHT: Int = 320;
+
+// ---- 错误消息 ----
+
+/// 构造带统一类别前缀的错误消息：`{kind}: {detail}`。
+pub fn error_message(kind: String, detail: String) -> String {
+    return kind + ": " + detail;
+}
+
+/// 参数非法错误消息。
+pub fn invalid_argument_message(detail: String) -> String {
+    return error_message("invalid argument", detail);
+}
+
+/// GTK 调用失败错误消息：`gtk error: {api} failed (code {code})`。
+pub fn gtk_failed_message(api: String, code: Int) -> String {
+    return error_message("gtk error", format("{} failed (code {})", api, code));
+}
+
+/// GTK 调用失败错误消息（无错误码）：`gtk error: {api} failed`。
+pub fn gtk_error_message(api: String) -> String {
+    return error_message("gtk error", api + " failed");
+}
+
+/// 平台不支持错误消息。
+pub fn not_supported_message(api: String) -> String {
+    return error_message("not supported", api + " requires GTK3 runtime libraries");
+}
+
+/// 原生内存分配失败错误消息。
+pub fn out_of_memory_message() -> String {
+    return error_message("out of memory", "native allocation failed");
+}
+
+/// 句柄已失效错误消息（`label` 取 `window` / `widget` / `application`）。
+pub fn closed_message(label: String) -> String {
+    return error_message("closed", label + " is not a valid GTK handle");
+}
+
+// ---- 错误判定 ----
+
+/// 消息是否带有指定类别前缀（`{kind}: `）。
+pub fn is_error_kind(message: &String, kind: &String) -> Bool {
+    let prefix_len = kind.len();
+    if (message.len() < prefix_len + 2) {
+        return false;
+    }
+    let prefix = kind.to_string();
+    if (!message.starts_with(prefix)) {
+        return false;
+    }
+    let local = message.to_string();
+    return string::byte_at(local, prefix_len) == 58 && string::byte_at(local, prefix_len + 1) == 32;
+}
+
+/// 是否为参数非法错误。
+pub fn is_invalid_argument(message: &String) -> Bool {
+    let kind = "invalid argument";
+    return is_error_kind(message, &kind);
+}
+
+/// 是否为 GTK 调用失败错误。
+pub fn is_gtk_error(message: &String) -> Bool {
+    let kind = "gtk error";
+    return is_error_kind(message, &kind);
+}
+
+/// 是否为平台不支持错误。
+pub fn is_not_supported(message: &String) -> Bool {
+    let kind = "not supported";
+    return is_error_kind(message, &kind);
+}
+
+/// 是否为内存分配失败错误。
+pub fn is_out_of_memory(message: &String) -> Bool {
+    let kind = "out of memory";
+    return is_error_kind(message, &kind);
+}
+
+/// 是否为句柄失效错误。
+pub fn is_closed(message: &String) -> Bool {
+    let kind = "closed";
+    return is_error_kind(message, &kind);
+}
+
+// ---- 枚举映射 ----
+
+/// 窗口类型名转 GtkWindowType 枚举值：`toplevel` / `popup`，未知返回 -1。
+pub fn window_type_code(kind: &String) -> Int {
+    let name = kind.to_string();
+    if (name == "toplevel") {
+        return WINDOW_TYPE_TOPLEVEL;
+    }
+    if (name == "popup") {
+        return WINDOW_TYPE_POPUP;
+    }
+    return -1;
+}
+
+/// 方向名转 GtkOrientation 枚举值：`horizontal` / `vertical`，未知返回 -1。
+pub fn orientation_code(direction: &String) -> Int {
+    let name = direction.to_string();
+    if (name == "horizontal") {
+        return ORIENTATION_HORIZONTAL;
+    }
+    if (name == "vertical") {
+        return ORIENTATION_VERTICAL;
+    }
+    return -1;
+}
+
+/// 对齐名转 GtkAlign 枚举值：`fill` / `start` / `end` / `center`，未知返回 -1。
+pub fn align_code(name: &String) -> Int {
+    let text = name.to_string();
+    if (text == "fill") {
+        return ALIGN_FILL;
+    }
+    if (text == "start") {
+        return ALIGN_START;
+    }
+    if (text == "end") {
+        return ALIGN_END;
+    }
+    if (text == "center") {
+        return ALIGN_CENTER;
+    }
+    return -1;
+}
+
+/// 滚动策略名转 GtkPolicyType 枚举值：`always` / `automatic` / `never` / `external`，未知返回 -1。
+pub fn policy_code(name: &String) -> Int {
+    let text = name.to_string();
+    if (text == "always") {
+        return POLICY_ALWAYS;
+    }
+    if (text == "automatic") {
+        return POLICY_AUTOMATIC;
+    }
+    if (text == "never") {
+        return POLICY_NEVER;
+    }
+    if (text == "external") {
+        return POLICY_EXTERNAL;
+    }
+    return -1;
+}
+
+/// 控件种类名转代码：`button` / `label` / `entry` / `checkbox` / `box` / `textview`，
+/// 未知返回 `CONTROL_NONE`。`text-view` / `text_view` / `textview` 均接受。
+pub fn control_kind_code(kind: &String) -> Int {
+    let name = kind.to_string();
+    if (name == "button") {
+        return CONTROL_BUTTON;
+    }
+    if (name == "label") {
+        return CONTROL_LABEL;
+    }
+    if (name == "entry") {
+        return CONTROL_ENTRY;
+    }
+    if (name == "checkbox") {
+        return CONTROL_CHECKBOX;
+    }
+    if (name == "box") {
+        return CONTROL_BOX;
+    }
+    if (name == "textview" || name == "text-view" || name == "text_view") {
+        return CONTROL_TEXT_VIEW;
+    }
+    return CONTROL_NONE;
+}
+
+/// 控件种类代码对应的 GTK 类型构造名（供文档/测试核对），未知返回空串。
+pub fn control_ctor_name(code: Int) -> String {
+    if (code == CONTROL_BUTTON) {
+        return "gtk_button_new_with_label";
+    }
+    if (code == CONTROL_LABEL) {
+        return "gtk_label_new";
+    }
+    if (code == CONTROL_ENTRY) {
+        return "gtk_entry_new";
+    }
+    if (code == CONTROL_CHECKBOX) {
+        return "gtk_check_button_new_with_label";
+    }
+    if (code == CONTROL_BOX) {
+        return "gtk_box_new";
+    }
+    if (code == CONTROL_TEXT_VIEW) {
+        return "gtk_text_view_new";
+    }
+    return "";
+}
+
+// ---- 数值与颜色 ----
+
+/// 将 C `int`（32 位有符号）返回值还原为有符号 Int。
+pub fn sign_extend_i32(value: Int) -> Int {
+    let low = value & 0xFFFFFFFF;
+    if ((low & 0x80000000) != 0) {
+        return low - 0x100000000;
+    }
+    return low;
+}
+
+/// 通道值裁剪到 0..255。
+pub fn clamp_channel(value: Int) -> Int {
+    if (value < 0) {
+        return 0;
+    }
+    if (value > 255) {
+        return 255;
+    }
+    return value;
+}
+
+/// 8 位通道值归一化为 0.0..1.0 的 Float64（GdkRGBA 分量）。
+pub fn channel_to_unit(value: Int) -> Float64 {
+    return (clamp_channel(value) as Float64) / 255.0;
+}
+
+/// 判断浮点分量是否在 0.0..1.0 的闭区间内（NaN 视为非法）。
+pub fn is_unit_channel(value: Float64) -> Bool {
+    if (value < 0.0) {
+        return false;
+    }
+    return value <= 1.0;
+}
+
+// ---- 原生内存辅助（unsafe 内建封装，尽量小的 unsafe 块） ----
+
+/// 读取原生内存中的一个无符号字节。
+pub fn load_u8_at(ptr: Int, offset: Int) -> Int {
+    var value: Int = 0;
+    unsafe {
+        value = load_u8(ptr + offset);
+    };
+    return value & 0xFF;
+}
+
+/// 写入原生内存中的一个字节（只保留低 8 位）。
+pub fn store_u8_at(ptr: Int, offset: Int, value: Int) -> Unit {
+    unsafe {
+        store_u8(ptr + offset, value & 0xFF);
+    };
+    return;
+}
+
+/// 读取 8 字节指针/整数（小端宿主 x86-64）。
+pub fn load_ptr(ptr: Int, offset: Int) -> Int {
+    var value: Int = 0;
+    unsafe {
+        value = load_i64(ptr + offset);
+    };
+    return value;
+}
+
+/// 写入 8 字节指针/整数。
+pub fn store_ptr(ptr: Int, offset: Int, value: Int) -> Unit {
+    unsafe {
+        store_i64(ptr + offset, value);
+    };
+    return;
+}
+
+/// 读取 32 位小端整数。
+pub fn load_u32_le(ptr: Int, offset: Int) -> Int {
+    return load_u8_at(ptr, offset) | (load_u8_at(ptr, offset + 1) << 8) | (load_u8_at(ptr, offset + 2) << 16) | (load_u8_at(ptr, offset + 3) << 24);
+}
+
+/// 写入 32 位小端整数。
+pub fn store_u32_le(ptr: Int, offset: Int, value: Int) -> Unit {
+    store_u8_at(ptr, offset, value & 0xFF);
+    store_u8_at(ptr, offset + 1, (value >> 8) & 0xFF);
+    store_u8_at(ptr, offset + 2, (value >> 16) & 0xFF);
+    store_u8_at(ptr, offset + 3, (value >> 24) & 0xFF);
+    return;
+}
+
+/// 将原生缓冲区清零（`memset(ptr, 0, size)`）。
+pub fn mem_zero(ptr: Int, size: Int) -> Unit {
+    if (size <= 0) {
+        return;
+    }
+    unsafe {
+        memset(ptr, 0, size);
+    };
+    return;
+}
+
+/// 将 C 字符串（NUL 结尾的 UTF-8）复制到原生缓冲，返回字节数（不含 NUL）。
+/// 缓冲区至少需要 `text.len() + 1` 字节。
+pub fn write_cstr(ptr: Int, text: &String) -> Int {
+    let source = text.to_string();
+    let n = source.len();
+    var i = 0;
+    while (i < n) {
+        let b = string::byte_at(source, i);
+        store_u8_at(ptr, i, b);
+        i += 1;
+    }
+    store_u8_at(ptr, n, 0);
+    return n;
+}
+
+/// 从 NUL 结尾的 C 字符串读取最多 `max_bytes` 个字节并解码为 Tess 字符串。
+pub fn read_cstr(ptr: Int, max_bytes: Int) -> String {
+    if (ptr == 0) {
+        return "";
+    }
+    var bytes: [UInt8] = [];
+    var i = 0;
+    var stop = false;
+    while (i < max_bytes && !stop) {
+        let b = load_u8_at(ptr, i);
+        if (b == 0) {
+            stop = true;
+        } else {
+            bytes.push(b as UInt8);
+            i += 1;
+        }
+    }
+    return bytes_to_string(&bytes);
+}
+
+/// 计算 C 字符串的字节长度（不含 NUL），最多扫描 `max_bytes` 字节。
+pub fn cstr_length(ptr: Int, max_bytes: Int) -> Int {
+    if (ptr == 0) {
+        return 0;
+    }
+    var i = 0;
+    var stop = false;
+    while (i < max_bytes && !stop) {
+        if (load_u8_at(ptr, i) == 0) {
+            stop = true;
+        } else {
+            i += 1;
+        }
+    }
+    return i;
+}
+
+// ---- UTF-8 字节工具 ----
+
+/// 将字节数组按 UTF-8 解码为字符串；非法字节序列替换为 U+FFFD。
+pub fn bytes_to_string(bytes: &[UInt8]) -> String {
+    var out = "";
+    let n = bytes.len();
+    var i = 0;
+    while (i < n) {
+        let b0 = bytes[i] as Int;
+        var need = 1;
+        var cp = b0;
+        if (b0 < 0x80) {
+            need = 1;
+            cp = b0;
+        } else if (b0 >= 0xF0 && b0 <= 0xF7) {
+            need = 4;
+            cp = b0 & 0x07;
+        } else if (b0 >= 0xE0) {
+            need = 3;
+            cp = b0 & 0x0F;
+        } else if (b0 >= 0xC0) {
+            need = 2;
+            cp = b0 & 0x1F;
+        } else {
+            need = 1;
+            cp = 0xFFFD;
+        }
+        var valid = true;
+        if (i + need > n) {
+            valid = false;
+        }
+        if (valid && need > 1) {
+            var k = 1;
+            while (k < need) {
+                let bx = bytes[i + k] as Int;
+                if ((bx & 0xC0) != 0x80) {
+                    valid = false;
+                    break;
+                }
+                cp = (cp << 6) | (bx & 0x3F);
+                k += 1;
+            }
+        }
+        if (!valid) {
+            need = 1;
+            cp = 0xFFFD;
+        }
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+            cp = 0xFFFD;
+        }
+        out = out + format("{}", cp as Char);
+        i += need;
+    }
+    return out;
+}
+
+/// 将字符串按 UTF-8 字节展开为字节数组。
+pub fn string_to_bytes(text: &String) -> [UInt8] {
+    let source = text.to_string();
+    var out: [UInt8] = [];
+    let n = source.len();
+    var i = 0;
+    while (i < n) {
+        let b = string::byte_at(source, i);
+        out.push(b as UInt8);
+        i += 1;
+    }
+    return out;
+}
+
+/// UTF-8 字符串的字节长度（不含 NUL）。
+pub fn utf8_length(text: &String) -> Int {
+    return text.len();
+}

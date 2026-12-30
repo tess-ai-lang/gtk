@@ -1,0 +1,104 @@
+[package]
+name = "tess_gtk"
+version = "0.1.0"
+
+[lib]
+kind = "cdylib"
+root = "src/gtk/tess.gtk.tess"
+abi = "c"
+abi-version = 1
+
+[lib.exports]
+package_name = { symbol = "tess_gtk_package_name" }
+package_version = { symbol = "tess_gtk_package_version" }
+package_platform = { symbol = "tess_gtk_package_platform" }
+current_platform = { symbol = "tess_gtk_current_platform" }
+is_platform_supported = { symbol = "tess_gtk_is_platform_supported" }
+default_window_type = { symbol = "tess_gtk_default_window_type" }
+default_width = { symbol = "tess_gtk_default_width" }
+default_height = { symbol = "tess_gtk_default_height" }
+is_error_kind = { symbol = "tess_gtk_is_error_kind" }
+is_invalid_argument = { symbol = "tess_gtk_is_invalid_argument" }
+is_gtk_error = { symbol = "tess_gtk_is_gtk_error" }
+is_not_supported = { symbol = "tess_gtk_is_not_supported" }
+is_out_of_memory = { symbol = "tess_gtk_is_out_of_memory" }
+is_closed = { symbol = "tess_gtk_is_closed" }
+clamp_channel = { symbol = "tess_gtk_clamp_channel" }
+channel_unit = { symbol = "tess_gtk_channel_unit" }
+utf8_length = { symbol = "tess_gtk_utf8_length" }
+control_kind_code = { symbol = "tess_gtk_control_kind_code" }
+control_ctor_name = { symbol = "tess_gtk_control_ctor_name" }
+init = { symbol = "tess_gtk_init" }
+events_pending = { symbol = "tess_gtk_events_pending" }
+iterate = { symbol = "tess_gtk_iterate" }
+poll = { symbol = "tess_gtk_poll" }
+quit = { symbol = "tess_gtk_quit" }
+run = { symbol = "tess_gtk_run" }
+create_window = { symbol = "tess_gtk_create_window" }
+set_title = { symbol = "tess_gtk_set_title" }
+get_title = { symbol = "tess_gtk_get_title" }
+set_default_size = { symbol = "tess_gtk_set_default_size" }
+move_window = { symbol = "tess_gtk_move_window" }
+window_size = { symbol = "tess_gtk_window_size" }
+present = { symbol = "tess_gtk_present" }
+close_window = { symbol = "tess_gtk_close_window" }
+destroy_window = { symbol = "tess_gtk_destroy_window" }
+show_window = { symbol = "tess_gtk_show_window" }
+hide_window = { symbol = "tess_gtk_hide_window" }
+is_visible = { symbol = "tess_gtk_is_visible" }
+is_sensitive = { symbol = "tess_gtk_is_sensitive" }
+widget_show = { symbol = "tess_gtk_widget_show" }
+widget_show_all = { symbol = "tess_gtk_widget_show_all" }
+widget_hide = { symbol = "tess_gtk_widget_hide" }
+widget_visible = { symbol = "tess_gtk_widget_visible" }
+set_visible = { symbol = "tess_gtk_set_visible" }
+set_sensitive = { symbol = "tess_gtk_set_sensitive" }
+sensitive = { symbol = "tess_gtk_sensitive" }
+set_tooltip = { symbol = "tess_gtk_set_tooltip" }
+parent = { symbol = "tess_gtk_parent" }
+set_size_request = { symbol = "tess_gtk_set_size_request" }
+set_halign = { symbol = "tess_gtk_set_halign" }
+set_valign = { symbol = "tess_gtk_set_valign" }
+allocated_width = { symbol = "tess_gtk_allocated_width" }
+allocated_height = { symbol = "tess_gtk_allocated_height" }
+set_margin = { symbol = "tess_gtk_set_margin" }
+opacity = { symbol = "tess_gtk_opacity" }
+set_opacity = { symbol = "tess_gtk_set_opacity" }
+set_border_width = { symbol = "tess_gtk_set_border_width" }
+add_child = { symbol = "tess_gtk_add_child" }
+remove_child = { symbol = "tess_gtk_remove_child" }
+create_control = { symbol = "tess_gtk_create_control" }
+create_button = { symbol = "tess_gtk_create_button" }
+set_button_label = { symbol = "tess_gtk_set_button_label" }
+button_label = { symbol = "tess_gtk_button_label" }
+create_label = { symbol = "tess_gtk_create_label" }
+set_label_text = { symbol = "tess_gtk_set_label_text" }
+label_text = { symbol = "tess_gtk_label_text" }
+set_label_xalign = { symbol = "tess_gtk_set_label_xalign" }
+create_entry = { symbol = "tess_gtk_create_entry" }
+set_entry_text = { symbol = "tess_gtk_set_entry_text" }
+entry_text = { symbol = "tess_gtk_entry_text" }
+set_entry_placeholder = { symbol = "tess_gtk_set_entry_placeholder" }
+set_entry_width_chars = { symbol = "tess_gtk_set_entry_width_chars" }
+create_checkbox = { symbol = "tess_gtk_create_checkbox" }
+checkbox_active = { symbol = "tess_gtk_checkbox_active" }
+set_checkbox_active = { symbol = "tess_gtk_set_checkbox_active" }
+create_box = { symbol = "tess_gtk_create_box" }
+box_append = { symbol = "tess_gtk_box_append" }
+box_prepend = { symbol = "tess_gtk_box_prepend" }
+set_box_spacing = { symbol = "tess_gtk_set_box_spacing" }
+create_text_view = { symbol = "tess_gtk_create_text_view" }
+set_text_view_text = { symbol = "tess_gtk_set_text_view_text" }
+text_view_text = { symbol = "tess_gtk_text_view_text" }
+create_scrolled_window = { symbol = "tess_gtk_create_scrolled_window" }
+set_scroll_policy = { symbol = "tess_gtk_set_scroll_policy" }
+create_drawing_area = { symbol = "tess_gtk_create_drawing_area" }
+set_text_color = { symbol = "tess_gtk_set_text_color" }
+set_background_color = { symbol = "tess_gtk_set_background_color" }
+message_dialog = { symbol = "tess_gtk_message_dialog" }
+
+[build]
+plugin-mode = "static"
+
+[plugins.tess_gtk]
+tlb = "dist/tess.gtk.0.1.0.tlb"

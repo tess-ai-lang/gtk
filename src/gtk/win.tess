@@ -1,0 +1,889 @@
+// Tess.Gtk — Windows x86-64 后端（libgtk-3-0.dll + libgobject-2.0-0.dll + libglib-2.0-0.dll）
+//
+// 用法：import "win.tess" as backend;
+// 设计：GTK/GObject/GLib 的全部原生调用经 extern "库名" fn 声明，并集中在尽量小的
+// unsafe 块内；参数与返回值只使用 Int / Float64 / Unit，字符串与结构体（GdkRGBA、
+// GtkAllocation 等）由封装层按 gtk.tess 的布局常量在原生内存中构造后以 Int 地址传入。
+// 平台无关的构造逻辑（布局、枚举映射、UTF-8 转换、错误消息）在 gtk.tess 纯逻辑层。
+//
+// 库名：Windows 使用 MSYS2 GTK3 运行库的 DLL 名；运行时应把它们所在目录加入 PATH
+// （或放在可执行文件同目录），由系统加载器定位。
+//
+// 注意：本文件声明的是「非宏 C 函数」；`g_signal_connect` 是宏，故用其底层
+// `g_signal_connect_data`。信号回调不可传 Tess 函数，事件处理采用
+// `gtk_main_iteration_do` 轮询 + 控件状态查询的非回调路线。
+
+import std::string;
+import "gtk.tess" as g;
+
+// ---- GTK3（libgtk-3-0.dll） ----
+
+extern "libgtk-3-0.dll" fn gtk_init() -> Unit;
+extern "libgtk-3-0.dll" fn gtk_init_check() -> Int;
+extern "libgtk-3-0.dll" fn gtk_main() -> Unit;
+extern "libgtk-3-0.dll" fn gtk_main_quit() -> Unit;
+extern "libgtk-3-0.dll" fn gtk_main_iteration() -> Int;
+extern "libgtk-3-0.dll" fn gtk_main_iteration_do(blocking: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_events_pending() -> Int;
+
+extern "libgtk-3-0.dll" fn gtk_window_new(window_type: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_window_set_title(window: Int, title: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_window_get_title(window: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_window_set_default_size(window: Int, width: Int, height: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_window_move(window: Int, x: Int, y: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_set_size_request(widget: Int, width: Int, height: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_window_present(window: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_window_close(window: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_window_get_size(window: Int, width: Int, height: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_widget_show(widget: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_show_all(widget: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_hide(widget: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_destroy(widget: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_get_visible(widget: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_widget_set_visible(widget: Int, visible: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_set_sensitive(widget: Int, sensitive: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_get_sensitive(widget: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_widget_set_tooltip_text(widget: Int, text: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_get_parent(widget: Int) -> Int;
+
+extern "libgtk-3-0.dll" fn gtk_container_add(container: Int, child: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_container_remove(container: Int, child: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_container_set_border_width(container: Int, border: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_box_new(orientation: Int, spacing: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_box_pack_start(box: Int, child: Int, expand: Int, fill: Int, padding: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_box_pack_end(box: Int, child: Int, expand: Int, fill: Int, padding: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_box_set_spacing(box: Int, spacing: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_button_new() -> Int;
+extern "libgtk-3-0.dll" fn gtk_button_new_with_label(label: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_button_set_label(button: Int, label: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_button_get_label(button: Int) -> Int;
+
+extern "libgtk-3-0.dll" fn gtk_label_new(text: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_label_set_text(label: Int, text: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_label_get_text(label: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_label_set_xalign(label: Int, align: Float64) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_entry_new() -> Int;
+extern "libgtk-3-0.dll" fn gtk_entry_set_text(entry: Int, text: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_entry_get_text(entry: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_entry_set_placeholder_text(entry: Int, text: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_entry_set_width_chars(entry: Int, chars: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_check_button_new() -> Int;
+extern "libgtk-3-0.dll" fn gtk_check_button_new_with_label(label: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_toggle_button_get_active(button: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_toggle_button_set_active(button: Int, active: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_text_view_new() -> Int;
+extern "libgtk-3-0.dll" fn gtk_text_view_get_buffer(text_view: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_text_buffer_set_text(buffer: Int, text: Int, len: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_text_buffer_get_text(buffer: Int, start: Int, end: Int, include_hidden: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_text_buffer_get_bounds(buffer: Int, start: Int, end: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_scrolled_window_new(min_width: Int, min_height: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_scrolled_window_set_policy(scrolled: Int, hpolicy: Int, vpolicy: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_drawing_area_new() -> Int;
+extern "libgtk-3-0.dll" fn gtk_widget_set_app_paintable(widget: Int, paintable: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_widget_set_halign(widget: Int, align: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_set_valign(widget: Int, align: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_get_allocated_width(widget: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_widget_get_allocated_height(widget: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_widget_set_margin_start(widget: Int, margin: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_set_margin_end(widget: Int, margin: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_set_margin_top(widget: Int, margin: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_set_margin_bottom(widget: Int, margin: Int) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_message_dialog_new(parent: Int, flags: Int, msg_type: Int, buttons: Int, message_format: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_dialog_run(dialog: Int) -> Int;
+extern "libgtk-3-0.dll" fn gtk_widget_get_opacity(widget: Int) -> Float64;
+extern "libgtk-3-0.dll" fn gtk_widget_set_opacity(widget: Int, opacity: Float64) -> Unit;
+
+extern "libgtk-3-0.dll" fn gtk_widget_override_color(widget: Int, state: Int, color: Int) -> Unit;
+extern "libgtk-3-0.dll" fn gtk_widget_override_background_color(widget: Int, state: Int, color: Int) -> Unit;
+
+// ---- GObject（libgobject-2.0-0.dll） ----
+
+extern "libgobject-2.0-0.dll" fn g_object_unref(object: Int) -> Unit;
+extern "libgobject-2.0-0.dll" fn g_object_ref(object: Int) -> Int;
+extern "libgobject-2.0-0.dll" fn g_object_is_floating(object: Int) -> Int;
+extern "libgobject-2.0-0.dll" fn g_signal_connect_data(instance: Int, detailed_signal: Int, handler: Int, data: Int, destroy_data: Int, connect_flags: Int) -> Int;
+extern "libgobject-2.0-0.dll" fn g_signal_handler_disconnect(instance: Int, handler_id: Int) -> Unit;
+extern "libgobject-2.0-0.dll" fn g_type_check_instance_is_a(instance: Int, iface_type: Int) -> Int;
+
+// ---- GLib（libglib-2.0-0.dll）  ----
+
+extern "libglib-2.0-0.dll" fn g_malloc0(bytes: Int) -> Int;
+extern "libglib-2.0-0.dll" fn g_free(memory: Int) -> Unit;
+extern "libglib-2.0-0.dll" fn g_strdup(text: Int) -> Int;
+extern "libglib-2.0-0.dll" fn g_error_free(error: Int) -> Unit;
+extern "libglib-2.0-0.dll" fn g_type_name(gtype: Int) -> Int;
+
+// 链表迭代（GList / GSList）用于记录已创建句柄，支持 is_widget 校验。
+extern "libglib-2.0-0.dll" fn g_list_append(list: Int, data: Int) -> Int;
+extern "libglib-2.0-0.dll" fn g_list_remove(list: Int, data: Int) -> Int;
+extern "libglib-2.0-0.dll" fn g_list_length(list: Int) -> Int;
+extern "libglib-2.0-0.dll" fn g_list_free(list: Int) -> Unit;
+extern "libglib-2.0-0.dll" fn g_list_nth_data(list: Int, index: Int) -> Int;
+extern "libglib-2.0-0.dll" fn g_list_find(list: Int, data: Int) -> Int;
+
+// ---- 平台判定 ----
+
+/// 当前后端是否可实际调用 GTK（Windows 上 GTK3 DLL 可加载时为 true）。
+pub fn is_platform_supported() -> Bool {
+    return true;
+}
+
+// ---- 原生内存 ----
+
+/// 分配 `size` 字节并清零（g_malloc0），失败返回 0。
+pub fn alloc_zero(size: Int) -> Int {
+    if (size <= 0) {
+        return 0;
+    }
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_malloc0(size);
+    };
+    return ptr;
+}
+
+/// 释放 g_malloc0 分配的内存（空指针无操作）。
+pub fn free_mem(ptr: Int) -> Unit {
+    if (ptr == 0) {
+        return;
+    }
+    unsafe {
+        g_free(ptr);
+    };
+    return;
+}
+
+// ---- 初始化与主循环 ----
+
+/// gtk_init()：无显示服务时可能直接终止进程，优先使用 `init_check`。
+pub fn init() -> Unit {
+    unsafe {
+        gtk_init();
+    };
+    return;
+}
+
+/// gtk_init_check()：初始化 GTK，返回是否成功（无显示服务返回 0）。
+pub fn init_check() -> Bool {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_init_check();
+    };
+    return rc != 0;
+}
+
+pub fn main_iteration() -> Int {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_main_iteration();
+    };
+    return rc;
+}
+
+/// 有事件待处理返回 true。
+pub fn events_pending() -> Bool {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_events_pending();
+    };
+    return rc != 0;
+}
+
+/// 单步迭代：`blocking` 非 0 时无事件则阻塞等待；返回 1 表示仍处于主循环。
+pub fn main_iteration_do(blocking: Bool) -> Int {
+    var flag = 0;
+    if (blocking) {
+        flag = 1;
+    }
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_main_iteration_do(flag);
+    };
+    return rc;
+}
+
+/// gtk_main()（阻塞直到 gtk_main_quit）。
+pub fn main() -> Unit {
+    unsafe {
+        gtk_main();
+    };
+    return;
+}
+
+/// 终止 gtk_main() 循环。
+pub fn main_quit() -> Unit {
+    unsafe {
+        gtk_main_quit();
+    };
+    return;
+}
+
+// ---- 窗口与控件：创建 ----
+
+/// gtk_window_new(window_type)，失败返回 0。
+pub fn window_new(kind: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_window_new(kind);
+    };
+    return ptr;
+}
+
+/// gtk_box_new(orientation, spacing)，失败返回 0。
+pub fn box_new(orientation: Int, spacing: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_box_new(orientation, spacing);
+    };
+    return ptr;
+}
+
+/// gtk_button_new_with_label(label)（label 为 C 字符串地址），失败返回 0。
+pub fn button_new_with_label(label: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_button_new_with_label(label);
+    };
+    return ptr;
+}
+
+/// gtk_label_new(text)（text 为 C 字符串地址），失败返回 0。
+pub fn label_new(text: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_label_new(text);
+    };
+    return ptr;
+}
+
+/// gtk_entry_new()，失败返回 0。
+pub fn entry_new() -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_entry_new();
+    };
+    return ptr;
+}
+
+/// gtk_check_button_new_with_label(label)，失败返回 0。
+pub fn check_button_new_with_label(label: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_check_button_new_with_label(label);
+    };
+    return ptr;
+}
+
+/// gtk_text_view_new()，失败返回 0。
+pub fn text_view_new() -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_text_view_new();
+    };
+    return ptr;
+}
+
+/// gtk_scrolled_window_new(min_width, min_height)（0 表示自动），失败返回 0。
+pub fn scrolled_window_new(min_width: Int, min_height: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_scrolled_window_new(min_width, min_height);
+    };
+    return ptr;
+}
+
+/// gtk_drawing_area_new()，失败返回 0。
+pub fn drawing_area_new() -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_drawing_area_new();
+    };
+    return ptr;
+}
+
+// ---- 控件树与可见性 ----
+
+pub fn window_set_title(window: Int, title: Int) -> Unit {
+    unsafe {
+        gtk_window_set_title(window, title);
+    };
+    return;
+}
+
+/// 读取窗口标题的 C 字符串地址（GLib 内部字符串，不释放）。
+pub fn window_get_title(window: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_window_get_title(window);
+    };
+    return ptr;
+}
+
+pub fn window_set_default_size(window: Int, width: Int, height: Int) -> Unit {
+    unsafe {
+        gtk_window_set_default_size(window, width, height);
+    };
+    return;
+}
+
+pub fn window_move(window: Int, x: Int, y: Int) -> Unit {
+    unsafe {
+        gtk_window_move(window, x, y);
+    };
+    return;
+}
+
+pub fn window_present(window: Int) -> Unit {
+    unsafe {
+        gtk_window_present(window);
+    };
+    return;
+}
+
+pub fn window_close(window: Int) -> Unit {
+    unsafe {
+        gtk_window_close(window);
+    };
+    return;
+}
+
+/// 读取窗口尺寸：把结果写入 `width` / `height` 指向的两个 Int 变量地址。
+pub fn window_get_size(window: Int, width_ptr: Int, height_ptr: Int) -> Unit {
+    unsafe {
+        gtk_window_get_size(window, width_ptr, height_ptr);
+    };
+    return;
+}
+
+pub fn widget_show(widget: Int) -> Unit {
+    unsafe {
+        gtk_widget_show(widget);
+    };
+    return;
+}
+
+pub fn widget_show_all(widget: Int) -> Unit {
+    unsafe {
+        gtk_widget_show_all(widget);
+    };
+    return;
+}
+
+pub fn widget_hide(widget: Int) -> Unit {
+    unsafe {
+        gtk_widget_hide(widget);
+    };
+    return;
+}
+
+pub fn widget_destroy(widget: Int) -> Unit {
+    unsafe {
+        gtk_widget_destroy(widget);
+    };
+    return;
+}
+
+pub fn widget_get_visible(widget: Int) -> Bool {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_widget_get_visible(widget);
+    };
+    return rc != 0;
+}
+
+pub fn widget_set_visible(widget: Int, visible: Bool) -> Unit {
+    var flag = 0;
+    if (visible) {
+        flag = 1;
+    }
+    unsafe {
+        gtk_widget_set_visible(widget, flag);
+    };
+    return;
+}
+
+pub fn widget_set_sensitive(widget: Int, sensitive: Bool) -> Unit {
+    var flag = 0;
+    if (sensitive) {
+        flag = 1;
+    }
+    unsafe {
+        gtk_widget_set_sensitive(widget, flag);
+    };
+    return;
+}
+
+pub fn widget_get_sensitive(widget: Int) -> Bool {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_widget_get_sensitive(widget);
+    };
+    return rc != 0;
+}
+
+pub fn widget_set_tooltip_text(widget: Int, text: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_tooltip_text(widget, text);
+    };
+    return;
+}
+
+pub fn widget_get_parent(widget: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_widget_get_parent(widget);
+    };
+    return ptr;
+}
+
+pub fn widget_set_size_request(widget: Int, width: Int, height: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_size_request(widget, width, height);
+    };
+    return;
+}
+
+pub fn widget_set_app_paintable(widget: Int, paintable: Bool) -> Unit {
+    var flag = 0;
+    if (paintable) {
+        flag = 1;
+    }
+    unsafe {
+        gtk_widget_set_app_paintable(widget, flag);
+    };
+    return;
+}
+
+pub fn widget_set_halign(widget: Int, align: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_halign(widget, align);
+    };
+    return;
+}
+
+pub fn widget_set_valign(widget: Int, align: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_valign(widget, align);
+    };
+    return;
+}
+
+pub fn widget_get_allocated_width(widget: Int) -> Int {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_widget_get_allocated_width(widget);
+    };
+    return rc;
+}
+
+pub fn widget_get_allocated_height(widget: Int) -> Int {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_widget_get_allocated_height(widget);
+    };
+    return rc;
+}
+
+pub fn widget_set_margin_start(widget: Int, margin: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_margin_start(widget, margin);
+    };
+    return;
+}
+
+pub fn widget_set_margin_end(widget: Int, margin: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_margin_end(widget, margin);
+    };
+    return;
+}
+
+pub fn widget_set_margin_top(widget: Int, margin: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_margin_top(widget, margin);
+    };
+    return;
+}
+
+pub fn widget_set_margin_bottom(widget: Int, margin: Int) -> Unit {
+    unsafe {
+        gtk_widget_set_margin_bottom(widget, margin);
+    };
+    return;
+}
+
+pub fn widget_get_opacity(widget: Int) -> Float64 {
+    var value: Float64 = 0.0;
+    unsafe {
+        value = gtk_widget_get_opacity(widget);
+    };
+    return value;
+}
+
+pub fn widget_set_opacity(widget: Int, opacity: Float64) -> Unit {
+    unsafe {
+        gtk_widget_set_opacity(widget, opacity);
+    };
+    return;
+}
+
+pub fn container_add(container: Int, child: Int) -> Unit {
+    unsafe {
+        gtk_container_add(container, child);
+    };
+    return;
+}
+
+pub fn container_remove(container: Int, child: Int) -> Unit {
+    unsafe {
+        gtk_container_remove(container, child);
+    };
+    return;
+}
+
+pub fn container_set_border_width(container: Int, border: Int) -> Unit {
+    unsafe {
+        gtk_container_set_border_width(container, border);
+    };
+    return;
+}
+
+pub fn box_pack_start(box: Int, child: Int, expand: Bool, fill: Bool, padding: Int) -> Unit {
+    var expand_flag = 0;
+    if (expand) {
+        expand_flag = 1;
+    }
+    var fill_flag = 0;
+    if (fill) {
+        fill_flag = 1;
+    }
+    unsafe {
+        gtk_box_pack_start(box, child, expand_flag, fill_flag, padding);
+    };
+    return;
+}
+
+pub fn box_pack_end(box: Int, child: Int, expand: Bool, fill: Bool, padding: Int) -> Unit {
+    var expand_flag = 0;
+    if (expand) {
+        expand_flag = 1;
+    }
+    var fill_flag = 0;
+    if (fill) {
+        fill_flag = 1;
+    }
+    unsafe {
+        gtk_box_pack_end(box, child, expand_flag, fill_flag, padding);
+    };
+    return;
+}
+
+pub fn box_set_spacing(box: Int, spacing: Int) -> Unit {
+    unsafe {
+        gtk_box_set_spacing(box, spacing);
+    };
+    return;
+}
+
+// ---- 控件文本 ----
+
+pub fn button_set_label(button: Int, label: Int) -> Unit {
+    unsafe {
+        gtk_button_set_label(button, label);
+    };
+    return;
+}
+
+pub fn button_get_label(button: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_button_get_label(button);
+    };
+    return ptr;
+}
+
+pub fn label_set_text(label: Int, text: Int) -> Unit {
+    unsafe {
+        gtk_label_set_text(label, text);
+    };
+    return;
+}
+
+pub fn label_get_text(label: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_label_get_text(label);
+    };
+    return ptr;
+}
+
+pub fn label_set_xalign(label: Int, align: Float64) -> Unit {
+    unsafe {
+        gtk_label_set_xalign(label, align);
+    };
+    return;
+}
+
+pub fn entry_set_text(entry: Int, text: Int) -> Unit {
+    unsafe {
+        gtk_entry_set_text(entry, text);
+    };
+    return;
+}
+
+pub fn entry_get_text(entry: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_entry_get_text(entry);
+    };
+    return ptr;
+}
+
+pub fn entry_set_placeholder_text(entry: Int, text: Int) -> Unit {
+    unsafe {
+        gtk_entry_set_placeholder_text(entry, text);
+    };
+    return;
+}
+
+pub fn entry_set_width_chars(entry: Int, chars: Int) -> Unit {
+    unsafe {
+        gtk_entry_set_width_chars(entry, chars);
+    };
+    return;
+}
+
+pub fn toggle_button_get_active(button: Int) -> Bool {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_toggle_button_get_active(button);
+    };
+    return rc != 0;
+}
+
+pub fn toggle_button_set_active(button: Int, active: Bool) -> Unit {
+    var flag = 0;
+    if (active) {
+        flag = 1;
+    }
+    unsafe {
+        gtk_toggle_button_set_active(button, flag);
+    };
+    return;
+}
+
+pub fn text_view_get_buffer(text_view: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_text_view_get_buffer(text_view);
+    };
+    return ptr;
+}
+
+/// gtk_text_buffer_set_text：`len` 传 -1 表示以 NUL 终止。
+pub fn text_buffer_set_text(buffer: Int, text: Int, len: Int) -> Unit {
+    unsafe {
+        gtk_text_buffer_set_text(buffer, text, len);
+    };
+    return;
+}
+
+/// gtk_text_buffer_get_text：返回 GLib 分配的新字符串地址，调用方需 `free_mem`。
+pub fn text_buffer_get_text(buffer: Int, start: Int, end: Int, include_hidden: Bool) -> Int {
+    var flag = 0;
+    if (include_hidden) {
+        flag = 1;
+    }
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_text_buffer_get_text(buffer, start, end, flag);
+    };
+    return ptr;
+}
+
+/// gtk_text_buffer_get_bounds：把起止 GtkTextIter 写入调用方提供的缓冲区（各约 96 字节）。
+pub fn text_buffer_get_bounds(buffer: Int, start_iter: Int, end_iter: Int) -> Unit {
+    unsafe {
+        gtk_text_buffer_get_bounds(buffer, start_iter, end_iter);
+    };
+    return;
+}
+
+pub fn scrolled_window_set_policy(scrolled: Int, hpolicy: Int, vpolicy: Int) -> Unit {
+    unsafe {
+        gtk_scrolled_window_set_policy(scrolled, hpolicy, vpolicy);
+    };
+    return;
+}
+
+// ---- 对话框与样式 ----
+
+/// gtk_message_dialog_new：`message_format` 是 printf 风格格式串，仅可传纯文本（含 `%` 会被
+/// 当格式符），故调用方需先转义或改用 `gtk_message_dialog_new_with_markup` 不可用时传文本。
+pub fn message_dialog_new(parent: Int, flags: Int, msg_kind: Int, buttons: Int, message: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = gtk_message_dialog_new(parent, flags, msg_kind, buttons, message);
+    };
+    return ptr;
+}
+
+pub fn dialog_run(dialog: Int) -> Int {
+    var rc: Int = 0;
+    unsafe {
+        rc = gtk_dialog_run(dialog);
+    };
+    return rc;
+}
+
+pub fn widget_override_color(widget: Int, state: Int, color: Int) -> Unit {
+    unsafe {
+        gtk_widget_override_color(widget, state, color);
+    };
+    return;
+}
+
+pub fn widget_override_background_color(widget: Int, state: Int, color: Int) -> Unit {
+    unsafe {
+        gtk_widget_override_background_color(widget, state, color);
+    };
+    return;
+}
+
+// ---- GObject / GLib 辅助 ----
+
+pub fn object_unref(object: Int) -> Unit {
+    unsafe {
+        g_object_unref(object);
+    };
+    return;
+}
+
+pub fn object_ref(object: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_object_ref(object);
+    };
+    return ptr;
+}
+
+/// 指针是否仍是活跃的 GObject 实例（g_type_check_instance_is_a 的失败路径不可用，
+/// 这里仅用 g_object_is_floating 判断非空指针可用性）。
+pub fn object_is_floating(object: Int) -> Bool {
+    var rc: Int = 0;
+    unsafe {
+        rc = g_object_is_floating(object);
+    };
+    return rc != 0;
+}
+
+pub fn signal_connect_data(instance: Int, signal: Int, handler: Int, data: Int, destroy_data: Int, flags: Int) -> Int {
+    var id: Int = 0;
+    unsafe {
+        id = g_signal_connect_data(instance, signal, handler, data, destroy_data, flags);
+    };
+    return id;
+}
+
+pub fn signal_handler_disconnect(instance: Int, handler_id: Int) -> Unit {
+    unsafe {
+        g_signal_handler_disconnect(instance, handler_id);
+    };
+    return;
+}
+
+/// GLib 内部字符串（不释放）转 Tess 字符串：从 address 读取最多 `max_bytes` 字节。
+pub fn read_glib_string(address: Int, max_bytes: Int) -> String {
+    if (address == 0) {
+        return "";
+    }
+    return g::read_cstr(address, max_bytes);
+}
+
+pub fn strdup(text: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_strdup(text);
+    };
+    return ptr;
+}
+
+pub fn error_free(error: Int) -> Unit {
+    if (error == 0) {
+        return;
+    }
+    unsafe {
+        g_error_free(error);
+    };
+    return;
+}
+
+pub fn type_name(gtype: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_type_name(gtype);
+    };
+    return ptr;
+}
+
+// ---- 句柄登记表（GList，用于句柄有效性校验） ----
+
+pub fn list_append(list: Int, data: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_list_append(list, data);
+    };
+    return ptr;
+}
+
+pub fn list_remove(list: Int, data: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_list_remove(list, data);
+    };
+    return ptr;
+}
+
+pub fn list_length(list: Int) -> Int {
+    var rc: Int = 0;
+    unsafe {
+        rc = g_list_length(list);
+    };
+    return rc;
+}
+
+pub fn list_free(list: Int) -> Unit {
+    if (list == 0) {
+        return;
+    }
+    unsafe {
+        g_list_free(list);
+    };
+    return;
+}
+
+pub fn list_nth_data(list: Int, index: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_list_nth_data(list, index);
+    };
+    return ptr;
+}
+
+pub fn list_find(list: Int, data: Int) -> Int {
+    var ptr: Int = 0;
+    unsafe {
+        ptr = g_list_find(list, data);
+    };
+    return ptr;
+}
