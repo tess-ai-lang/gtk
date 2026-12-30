@@ -30,6 +30,7 @@ Guidance for AI assistants and developers working in this repository.
 - 测试：`tests/gtk_logic_test.tess`（7 组纯逻辑断言，已在本机 Windows 通过）、`tests/gtk_backend_test.tess`（封装层+后端，需 GTK3 运行库）、`tests/gtk_plugin_smoke.tess`（插件导出层冒烟，覆盖全部 87 个导出）。
 - 后端库边界：Windows 绑定 `libgtk-3-0.dll` / `libgobject-2.0-0.dll` / `libglib-2.0-0.dll`；Linux 绑定 `libgtk-3.so.0` / `libgobject-2.0.so.0` / `libglib-2.0.so.0`。运行期 DLL/SO 需在系统加载器搜索路径中（Windows PATH / Linux `LD_LIBRARY_PATH` 或系统目录）。
 - 已验证：`tessc fmt --check` 通过；`tessc check` 通过；`tessc test tests/gtk_logic_test.tess` 通过（7/7）；`build.ps1` 产出 `dist/tess.gtk.0.1.0.tlb`（win/posix 双后端均可编译）；`examples/build.ps1` 产出可执行文件。**未验证**：`gtk_backend_test` / `gtk_plugin_smoke` 的运行时路径（本机缺 GTK3 运行库，`tessc run` 在加载阶段以非零退出码失败），需在装有 GTK3 的宿主上运行。
+- 示例：`examples/` 单入口 `src/main.tess` 无命令行、无控制台输出，只打开一个示例 GTK 窗口；Windows 产物由 `examples/build.ps1` 改写 PE Subsystem 为 2（GUI），双击即显示窗口、不弹控制台。
 - 事件模型（重要）：Tess 无法向 GTK 传函数指针，故**不注册信号回调**，事件走 `gtk_main_iteration_do` 轮询 + 控件状态查询（`checkbox_active` / `entry_text` 可轮询）；按钮点击、绘图区回调不在能力范围内。
 
 ## Important constraints
@@ -64,7 +65,7 @@ powershell -File build.ps1                       # 构建 dist/tess.gtk.<version
 powershell -File build.ps1 -Platform posix       # 校验 POSIX 后端可编译（在 Linux 宿主实测）
 tessc run tests/gtk_plugin_smoke.tess            # 插件冒烟（需 GTK3）→ gtk plugin smoke: ok
 powershell -File build.ps1 -OutputDir examples/libs && powershell -File examples/build.ps1
-examples/dist/tess_gtk_examples.exe demo         # 示例端到端（需 GTK3）→ gtk: ok
+examples/dist/tess_gtk_examples.exe              # 示例端到端（需 GTK3）：双击等价，直接显示 GTK 窗口（无控制台、无命令行）
 tessc fmt --check src/gtk tests examples/src
 ```
 

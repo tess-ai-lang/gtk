@@ -1,137 +1,12 @@
-// Tess.Gtk 示例项目（独立 L2 插件宿主，单入口 + 子命令）
-// 运行（在 examples 目录下）：
-//   tessc run src/main.tess -- info
-//   tessc run src/main.tess -- demo
-//   tessc run src/main.tess -- window [title]
-//   tessc run src/main.tess -- messagebox
+// Tess.Gtk 示例（独立 L2 插件宿主，单入口）
 //
-// 说明：GTK 的事件处理采用「轮询 + 控件状态查询」的非回调路线（Tess 无法把函数指针
+// 说明：示例不做命令行解析、不输出控制台文本；构建产物（Windows 为 GUI 子系统）双击后
+// 立刻显示一个 GTK 窗口，关闭窗口即退出。
+//
+// 事件模型：GTK 的事件处理采用「轮询 + 控件状态查询」的非回调路线（Tess 无法把函数指针
 // 传给 GTK），所以窗口打开后由宿主自己循环调用 `iterate(false)` 并读取控件状态。
 
-import std::cli;
 import plugin::tess_gtk;
-
-fn print_usage() -> Unit {
-    eprintln("usage: tess_gtk_examples [command] [args]");
-    eprintln("  info               show package, platform and GTK availability");
-    eprintln("  demo               automated self-check of the GTK APIs (prints 'gtk: ok')");
-    eprintln("  window [title]     open a standard window with controls until closed");
-    eprintln("  messagebox         show a modal message dialog");
-    return;
-}
-
-fn cmd_info() -> Result<Unit, Error> {
-    let name = tess_gtk::package_name()?;
-    let version = tess_gtk::package_version()?;
-    let platform = tess_gtk::package_platform()?;
-    let host = tess_gtk::current_platform()?;
-    print(format("{} {} ({}) host={}\n", name, version, platform, host));
-    if (tess_gtk::is_platform_supported()?) {
-        match (tess_gtk::init()) {
-            case ok(_) => {
-                print("gtk: available\n");
-            }
-            case err(e) => {
-                print(format("gtk: unavailable ({})\n", e.message));
-            }
-        }
-    } else {
-        print("gtk windowing is not supported on this platform\n");
-    }
-    return ok(());
-}
-
-fn cmd_messagebox() -> Result<Unit, Error> {
-    tess_gtk::init()?;
-    let text = "Tess.Gtk 标准消息对话框";
-    // GTK_MESSAGE_INFO = 32, GTK_BUTTONS_OK = -5
-    let code = tess_gtk::message_dialog(0, &text, 32, -5)?;
-    print(format("message dialog result: {}\n", code));
-    return ok(());
-}
-
-// 自检：创建窗口与各类控件、读写属性、跑一轮事件循环、关闭窗口。
-fn cmd_demo() -> Result<Unit, Error> {
-    tess_gtk::init()?;
-
-    let window_type = "toplevel";
-    let win = tess_gtk::create_window(&window_type)?;
-    let title = "Tess.Gtk 自检";
-    tess_gtk::set_title(win, &title)?;
-    let got_title = tess_gtk::get_title(win)?;
-    if (got_title != title) {
-        return err(Error::new(format("title mismatch: {}", got_title)));
-    }
-    tess_gtk::set_default_size(win, 560, 400)?;
-    tess_gtk::move_window(win, 80, 60)?;
-
-    let direction = "vertical";
-    let box = tess_gtk::create_box(&direction, 8)?;
-    tess_gtk::add_child(win, box)?;
-
-    let label_text = "标签示例";
-    let label = tess_gtk::create_label(&label_text)?;
-    tess_gtk::box_append(box, label, false, false, 4)?;
-    let got_label = tess_gtk::label_text(label)?;
-    if (got_label != label_text) {
-        return err(Error::new(format("label mismatch: {}", got_label)));
-    }
-
-    let button_text = "确定";
-    let button = tess_gtk::create_button(&button_text)?;
-    tess_gtk::box_append(box, button, false, false, 4)?;
-    let got_button = tess_gtk::button_label(button)?;
-    if (got_button != button_text) {
-        return err(Error::new(format("button label mismatch: {}", got_button)));
-    }
-
-    let entry = tess_gtk::create_entry()?;
-    tess_gtk::box_append(box, entry, true, true, 4)?;
-    let entry_value = "示例输入";
-    tess_gtk::set_entry_text(entry, &entry_value)?;
-    let got_entry = tess_gtk::entry_text(entry)?;
-    if (got_entry != entry_value) {
-        return err(Error::new(format("entry mismatch: {}", got_entry)));
-    }
-
-    let check_text = "启用";
-    let checkbox = tess_gtk::create_checkbox(&check_text)?;
-    tess_gtk::box_append(box, checkbox, false, false, 4)?;
-    tess_gtk::set_checkbox_active(checkbox, true)?;
-    if (!tess_gtk::checkbox_active(checkbox)?) {
-        return err(Error::new("checkbox state mismatch"));
-    }
-
-    let view = tess_gtk::create_text_view()?;
-    tess_gtk::box_append(box, view, true, true, 4)?;
-    let view_text = "第一行\n第二行";
-    tess_gtk::set_text_view_text(view, &view_text)?;
-    let got_view = tess_gtk::text_view_text(view)?;
-    if (got_view != view_text) {
-        return err(Error::new(format("text view mismatch: {}", got_view)));
-    }
-
-    let area = tess_gtk::create_drawing_area()?;
-    tess_gtk::box_append(box, area, true, true, 4)?;
-
-    tess_gtk::set_text_color(button, 255, 0, 0, 255)?;
-    tess_gtk::set_background_color(button, 0, 0, 255, 255)?;
-
-    tess_gtk::show_window(win)?;
-
-    // 跑一轮非阻塞事件循环。
-    let running = tess_gtk::iterate(false)?;
-    if (running) {
-        print("event loop: running\n");
-    } else {
-        print("event loop: stopped\n");
-    }
-
-    tess_gtk::close_window(win)?;
-    tess_gtk::destroy_window(win)?;
-    print("gtk: ok\n");
-    return ok(());
-}
 
 // 轮询窗口事件直到窗口被关闭（宿主自带循环 + 退出条件，不依赖 GTK 信号回调）。
 fn run_window_loop(win: Int) -> Result<Unit, Error> {
@@ -148,68 +23,57 @@ fn run_window_loop(win: Int) -> Result<Unit, Error> {
     return ok(());
 }
 
-fn cmd_window(title_arg: String) -> Result<Unit, Error> {
+// 示例窗口：标签、输入框、复选框、按钮、多行文本框、绘图区。
+fn run_demo_window() -> Result<Unit, Error> {
     tess_gtk::init()?;
+
     let window_type = "toplevel";
     let win = tess_gtk::create_window(&window_type)?;
-    let default_title = "Tess.Gtk 窗口";
-    var title = default_title;
-    if (title_arg.len() > 0) {
-        title = title_arg;
-    }
+    let title = "Tess.Gtk 示例窗口（关闭窗口以退出）";
     tess_gtk::set_title(win, &title)?;
     tess_gtk::set_default_size(win, 560, 400)?;
+    tess_gtk::move_window(win, 80, 60)?;
 
     let direction = "vertical";
     let box = tess_gtk::create_box(&direction, 8)?;
     tess_gtk::add_child(win, box)?;
 
-    let hello = "Tess.Gtk 演示窗口（关闭窗口以退出）";
-    let label = tess_gtk::create_label(&hello)?;
+    let label_text = "标签示例";
+    let label = tess_gtk::create_label(&label_text)?;
     tess_gtk::box_append(box, label, false, false, 4)?;
 
+    let hint = "在此输入文字";
     let entry = tess_gtk::create_entry()?;
     tess_gtk::box_append(box, entry, true, true, 4)?;
-    let hint = "在此输入文字";
     tess_gtk::set_entry_placeholder(entry, &hint)?;
 
     let check_text = "启用选项";
     let checkbox = tess_gtk::create_checkbox(&check_text)?;
     tess_gtk::box_append(box, checkbox, false, false, 4)?;
 
-    let button_text = "关闭";
+    let button_text = "确定";
     let button = tess_gtk::create_button(&button_text)?;
     tess_gtk::box_append(box, button, false, false, 4)?;
 
+    let view = tess_gtk::create_text_view()?;
+    tess_gtk::box_append(box, view, true, true, 4)?;
+    let view_text = "第一行\n第二行";
+    tess_gtk::set_text_view_text(view, &view_text)?;
+
+    let area = tess_gtk::create_drawing_area()?;
+    tess_gtk::box_append(box, area, true, true, 4)?;
+
+    tess_gtk::set_text_color(button, 255, 0, 0, 255)?;
+    tess_gtk::set_background_color(button, 0, 0, 255, 255)?;
+
     tess_gtk::show_window(win)?;
-    print(format("window shown: {}\n", title));
     run_window_loop(win)?;
-    print("window closed\n");
+
+    tess_gtk::close_window(win)?;
+    tess_gtk::destroy_window(win)?;
     return ok(());
 }
 
 fn main() -> Result<Unit, Error> {
-    let args = cli::args();
-    var command = "window";
-    if (args.len() >= 2) {
-        command = args[1];
-    }
-    if (command == "info") {
-        return cmd_info();
-    }
-    if (command == "demo") {
-        return cmd_demo();
-    }
-    if (command == "messagebox") {
-        return cmd_messagebox();
-    }
-    if (command == "window") {
-        var title = "";
-        if (args.len() >= 3) {
-            title = args[2];
-        }
-        return cmd_window(title);
-    }
-    print_usage();
-    return ok(());
+    return run_demo_window();
 }

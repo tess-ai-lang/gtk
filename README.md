@@ -151,7 +151,7 @@ powershell -File build.ps1
 powershell -File build.ps1 -Platform posix          # 校验 POSIX 后端可编译
 tessc run tests/gtk_plugin_smoke.tess               # 需 GTK3 运行库；预期 `gtk plugin smoke: ok`
 powershell -File build.ps1 -OutputDir examples/libs && powershell -File examples/build.ps1
-examples/dist/tess_gtk_examples.exe demo            # 预期 `gtk: ok`
+examples/dist/tess_gtk_examples.exe                 # 双击等价：直接显示示例 GTK 窗口（无控制台、无命令行）
 tessc fmt --check src/gtk tests examples/src
 ```
 
